@@ -1,4 +1,19 @@
-# 阶段报告修订与核验清单
+# 第二轮修改与核验清单
+
+依据仓库提交 `193c3b1` 的完整 LaTeX 工程修订。当前工作区没有单独名为 `Speed_Progress_2.pdf` 的文件。上一版中对应的扩散公式和公交表格在新版分别位于第 3、12 页。
+
+| 新版位置 | 修改 | 核验记录 |
+|---|---|---|
+| 第 1 页 | 从 Porto 单类出租车的条件生成与四项空间分布评价，过渡到 MoST 的多车型运动实验。区分 Porto 的 15 秒采样间隔和 SUMO 的 1 秒。 | `deliverables/porto-120-report/report.tex`、`experiments/difftraj/verify_five_40k.py` |
+| 第 1 页 | 给出训练坐标最小/最大值、每轴格宽、边界裁剪、二维索引与起点格心。列明坐标、起点偏移、速度的训练统计及正反变换，请求连续字段逐列标准化。在 1 秒采样下，平均步长与平均速度数值相同。 | `experiments/difftraj/expand_five_40k.py`、`velocity_difftraj.py`、`pooled_velocity_fit.py`。远端只读检查 `/workspace/cnr-experiments/pooled-velocity-class-v1/prepared/normalization.npz`，SHA-256 为 `3f119457aa5aef14c1fa60e147d0070424b1a5b1bcd56e2bd8bbe7872fac1eaf`，与 `docs/results/velocity-class-control/velocity-manifest.json` 一致；准备清单哈希与 `docs/results/locked-test/lock.json` 一致。 |
+| 第 2–3 页 | 分步解释如何用同一请求、类别和噪声得到道路形状候选和速度序列，并按弧长输出带时间的坐标。前向公式分别标出干净信号、注入噪声、通道、时间 token 和噪声层级。 | `experiments/difftraj/frozen_clock_test.py`、`retime_difftraj_paths.py`、`five_class_train.py` |
+| 第 3–6 页 | 解释局部速度监督、累积终点误差及以格宽度量误差的原因。0.05、0.1 是实际对照使用的固定系数。说明依据各自匹配基线作出的取舍。 | `docs/results/difftraj-five-motion/PROTOCOL.md`、`docs/results/velocity-endpoint/config-42.json`、`config-43.json`、`RESULTS.md` |
+| 第 5 页 | 验证集的有符号对照逐项给出分子分母。公交减自行车的低速占比差恢复 65.8% / 63.3%，乘用车减摩托车的平均绝对加速度差恢复 74.9% / 79.7%。两组结果采用不同匹配样本和运动指标。 | `docs/results/velocity-class-control/balance.json`，分别取 `bus_minus_bicycle` 和 `passenger_minus_motorcycle` 的 observed/generated mean |
+| 第 8 页 | 讨论区分实测变化与机制解释；结论分别归纳冻结集收益、条件和路网边界、下一步可检验的问题。 | `docs/results/{general-speed-class,route-conditioned-clock,locked-test}/` 的配对结果与协议 |
+| 第 5、7、9–11、13–17 页 | 图 1–10 使用 LaTeX 自动编号和交叉引用，图与图注绑定。车型干预和路线几何消融独立成页。五类车辆地图各自有编号、请求选择和读图说明。 | 主文 5 张图及 10 张单请求地图。逐页渲染检查，独立编译 Overleaf 工程。 |
+| 第 12 页 | 公交试验说明如何控制末端微调的可训练范围，怎样对比点对点与分布损失，给出两遍数据与 128 次更新的关系。种子 43 基线生成低速占比 20.374874%，SUMO 为 33.991457%，相减为 −13.616583 pp，显示为 −13.62 pp。 | `experiments/difftraj/terminal_bus_train.py` 与 `docs/results/terminal-bus/A-43.json`。八张定量表再次按各行显示精度核对 JSON。 |
+
+## 第一轮记录（以下页码指上一版）
 
 2026-11-30。报告沿用已锁定的模型、生成样本和匹配规则。本次重算展示数值、核对实现并修订解释。
 

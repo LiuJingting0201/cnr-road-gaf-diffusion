@@ -3,6 +3,9 @@
 \usepackage[T1]{fontenc}
 \usepackage{booktabs,graphicx,amsmath,amssymb,hyperref}
 \hypersetup{colorlinks=true,urlcolor=blue}
+\makeatletter
+\newcommand{\captionof}[2]{\def\@captype{#1}\caption{#2}}
+\makeatother
 \graphicspath{{../../docs/results/velocity-class-control/}}
 \setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
 \newcommand{\record}[2]{\href{https://github.com/LiuJingting0201/cnr-road-gaf-diffusion/blob/main/docs/results/#1}{#2}}
@@ -13,15 +16,23 @@
 {\LARGE\bfseries Incorporating Speed and Vehicle Class\\into Trajectory Diffusion\par}
 Jingting Liu
 
-Following the Porto reproduction of DiffTraj, a diffusion model for geographic trajectories, we tested whether speed and vehicle class improve trajectory generation. The final model uses coordinate diffusion for the route and velocity diffusion for its timing. On 5,000 frozen SUMO test trips, it reduced speed-distribution error by 35.6\% and 41.5\% across two seeds and preserved every coordinate-model endpoint. \href{https://github.com/LiuJingting0201/cnr-road-gaf-diffusion/tree/main/deliverables/porto-120-report}{Porto reproduction}
+Our Porto study retrained the coordinate-based DiffTraj model on UCI taxi trips with at least 120 original GPS fixes, sampled every 15 seconds. We compared generated and observed journeys using point density, origin--destination frequencies, length and hotspot overlap. A taxi-only sample provides no between-class comparison. Here we retrain on five simulated vehicle classes, retain the 200-position representation and the four spatial measures, and add tests of speed, acceleration and low-speed episodes. The final model uses coordinate diffusion for the route and velocity diffusion for its timing. On 5,000 frozen SUMO test trips, it reduced speed-distribution error by 35.6\% and 41.5\% across two seeds and preserved every coordinate-model endpoint. \href{https://github.com/LiuJingting0201/cnr-road-gaf-diffusion/tree/main/deliverables/porto-120-report}{Porto reproduction}
 
 
 \section*{Data and task}
 The Monaco SUMO Traffic (MoST) scenario runs in the Simulation of Urban MObility (SUMO) simulator. Our dataset contains five vehicle classes: bicycle, bus, motorcycle, passenger car and taxi. Buses follow predefined routes with stops. For the other classes, origins and destinations are sampled from roads that permit the vehicle type. We retain completed journeys with at least 120 consecutive one-second observations and interpolate each trip to 200 positions over its observed duration $T$. Each class contributes 40,000 training, 1,000 validation and 1,000 test trips (200,000 / 5,000 / 5,000 in total). Simulation episodes are disjoint across splits. Five-class development comparisons use the same 600 validation requests per class. The final comparison uses all 5,000 test trips.
 
-A request supplies a five-minute departure bin, trip distance, duration, the number of original observations, mean displacement per observation interval, mean speed, and the origin and destination cells of a $16\times16$ grid. The five-class models also receive the vehicle label. The reported task conditions on these supplied summaries and samples a complete trip. In the benchmark, the summaries come from the observed request. Write $p_j\in\mathbb R^2$ for a position in local metres at journey time $j\Delta t$, $j=0,\ldots,199$, where $\Delta t=T/199$ seconds. The diffusion index $t$ counts noise levels, independently of journey time. Training statistics normalize the model inputs.
+A request supplies a five-minute departure bin, trip distance, duration, the number of original observations, mean displacement per observation interval, mean speed, and the origin and destination cells of a $16\times16$ grid. The five-class models also receive the vehicle label. The reported task conditions on these supplied summaries and samples a complete trip. In the benchmark, the summaries come from the observed request. Write $p_j\in\mathbb R^2$ for a position in local metres at journey time $j\Delta t$, $j=0,\ldots,199$, where $\Delta t=T/199$ seconds. The diffusion index $t$ counts noise levels, independently of journey time. The request contains summaries of a trip. At the native one-second cadence, $N$ fixes span $T=N-1$ seconds. If $D$ is the sum of native step lengths, average displacement $D/(N-1)$ (m per interval) and mean speed $D/T$ (m/s) therefore have the same numerical value.
 
-\section*{Network}
+\textbf{Spatial grid.} On each axis $d\in\{x,y\}$, let $a_d,b_d$ be the minimum and maximum over the 200-position training paths. In simulator metres the ranges are $[-0.164,9978.000]$ east and $[0.044,6359.290]$ north. Widths $w_d=(b_d-a_d)/16$ are 623.635 and 397.453 m. For position $p$, set $i_d=\min(15,\max(0,\lfloor(p_d-a_d)/w_d\rfloor))$. The cell ID is $k=16i_x+i_y$, so the centre of a requested start cell is
+\[
+ c_k=(a_x+(\lfloor k/16\rfloor+1/2)w_x,\quad a_y+((k\bmod16)+1/2)w_y).
+\]
+The simulator supplies the coordinate frame. The grid labels an arrival area and imposes no road constraint.
+
+\textbf{Scaling.} For a scalar component $q$, the network receives $(q-\mu)/\sigma$ and decoding restores $q=\mu+\sigma q_{\rm norm}$. Means and population standard deviations are fitted on training data and reused for both held-out splits. Coordinate statistics pool all training positions per axis: $(\mu_x,\mu_y)=(4342.120,2329.835)$ m and $(\sigma_x,\sigma_y)=(1650.692,1196.701)$ m. Each continuous request field $(D,T,N,D/(N-1),D/T)$ has its own mean and scale; departure bin, cell IDs and vehicle label are categorical indices. For the velocity model, token zero represents $p_0-c_k$ in metres. Tokens 1 through 199 represent Cartesian velocities in m/s. All five classes share one pair of axis-wise statistics for the offset and another for all velocity intervals. Offset means are $(4.992,-6.503)$, scales $(183.969,109.845)$; velocity means are $(-0.050,-0.087)$, scales $(7.132,6.909)$. Values here are rounded for display.
+
+\newpage\section*{Network}
 We use the released DiffTraj temporal U-Net. Its input and output each have two channels and 200 sequence positions. A 1D convolution maps the input to 128 channels. Four encoder levels use widths $(128,256,256,256)$ and two residual blocks per level. Strided convolutions reduce the sequence length from 200 to 100, 50 and 25. The bottleneck applies self-attention between two residual blocks. The decoder doubles the resolution with nearest-neighbour upsampling and convolution, concatenates encoder features through skip connections, and applies three residual blocks per level. Each block uses group normalization, a sigmoid linear unit (SiLU), two 1D convolutions and dropout of 0.1. A final convolution predicts noise in the two channels.
 
 A sinusoidal embedding of diffusion step $t$ passes through two linear layers to produce a 512-dimensional vector. For the trip condition, the model sums a linear projection of the five continuous attributes and a multilayer perceptron over the embeddings of the departure bin and the two grid cells. We add a learned 512-dimensional vehicle embedding. The resulting condition is added to the step embedding and projected into each residual block. Classifier-free guidance (CFG) uses two passes of the same network $f_\theta$ on the same noisy sequence $z_t$ and diffusion index $t$. Let $c$ encode the supplied trip and class, and let $c_\emptyset$ be a separate trainable encoder's output on an all-zero header, with no class embedding. The prediction is
@@ -32,8 +43,7 @@ A sinusoidal embedding of diffusion step $t$ passes through two linear layers to
 Every training batch evaluates both passes. Backpropagation of the loss on $e_\theta$ updates the shared weights and both condition encoders. The training loop uses no random condition masking or separate unconditional target. Sampling uses the same combination.
 \href{https://github.com/Yasoz/DiffTraj/tree/27d25a9eb4cb94bcbe76068d5c8825f713a7ac2c}{DiffTraj implementation} $\cdot$ \href{https://github.com/LiuJingting0201/cnr-road-gaf-diffusion/blob/main/experiments/difftraj/five_class_train.py}{Vehicle conditioning and training code}
 
-\newpage
-\section*{Model variants and training objectives}
+\section*{What each generator produces}
 \begin{center}\small
 \begin{tabular}{@{}p{0.23\linewidth}p{0.33\linewidth}p{0.35\linewidth}@{}}\toprule
 Generator & Denoised sequence & How it gives a trip\\\midrule
@@ -43,17 +53,29 @@ Endpoint-supervised velocity & Same velocity representation & Same integration, 
 Geometry-conditioned velocity & Same sequence, conditioned also on a sampled route descriptor & Transfer speed magnitudes to the sampled coordinate route.\\
 Final combination & Separate coordinate and plain velocity draws & Transfer speed magnitudes by arc length.\\\bottomrule
 \end{tabular}\end{center}
-Let $x$ denote the clean normalized sequence and $I$ the identity covariance. For $t\in\{0,\ldots,499\}$, $\beta_t$ is the step noise variance and $\bar\alpha_t$ is the cumulative signal power. At a sampled diffusion level $t$ we sample standard Gaussian noise $\epsilon$ and construct
-\[
-z_t=\sqrt{\bar\alpha_t}\,x+\sqrt{1-\bar\alpha_t}\,\epsilon,\quad \epsilon\sim\mathcal N(0,I),\qquad
-\bar\alpha_t=\prod_{k=0}^{t}(1-\beta_k).
-\]
-The schedule has 500 levels with $\beta_k$ increasing linearly from $10^{-4}$ to $0.05$. The network predicts the injected noise. Auxiliary losses use the implied clean estimate $\hat x=(z_t-\sqrt{1-\bar\alpha_t}\,e_\theta)/\sqrt{\bar\alpha_t}$, decoded to physical units. Let $\rho(r)$ be Smooth L1, equal to $r^2/2$ for $|r|<1$ and $|r|-1/2$ otherwise. The five-class experiments used the following three objectives. The appendix gives the two objectives tested in the bus-only pilot.
+
+\textbf{Generating a timestamped trip.} For a request and a class, draw one two-channel Gaussian array and reuse it for both generators, as in the paired evaluation.
+\begin{enumerate}
+\item Run the coordinate denoiser and invert the position scaling to get a polyline $r$ in metres. Its arc length $L$ and its endpoints are now fixed.
+\item Run the plain velocity denoiser with the same header, class and initial noise. Invert the offset and velocity scales separately. The standalone velocity decoder adds the offset to $c_k$ and integrates the signed vectors at $\Delta t=T/199$. Their magnitudes $u_i=\|v_i\|$ supply the timing for the combined generator.
+\item Accumulate $u_i\Delta t$, divide by the total to obtain a fractional progress sequence, and interpolate $r$ at these fractions of $L$ (Section 4). Return each interpolated coordinate with elapsed time $j\Delta t$. Label-switch tests keep $r$ and the noise fixed while changing the velocity denoiser's class input.
+\end{enumerate}
+
+\newpage\section*{Training objectives}
+Let $X\in\mathbb R^{2\times200}$ denote a clean, normalized example. For each example we draw standard normal noise $E$ of the same shape. For diffusion level $t=0,\ldots,499$, training constructs the noisy input $z_t$ as
+\begin{align*}
+ E_{dj}&\sim\mathcal N(0,1)\quad\text{independently across channels $d$ and tokens $j$,}\\
+ \bar\alpha_t&=\prod_{k=0}^{t}(1-\beta_k),\qquad
+ z_t=\underbrace{\sqrt{\bar\alpha_t}\,X}_{\text{clean signal}}
+     +\underbrace{\sqrt{1-\bar\alpha_t}\,E}_{\text{injected noise}} .
+\end{align*}
+Here $\beta_k$ is the variance increment, $\bar\alpha_t$ the retained signal power, and $E$ the noise target (often written $\epsilon$). Token $j$ indexes trip time; noise level zero already contains the first variance increment.
+The schedule has 500 levels with $\beta_k$ increasing linearly from $10^{-4}$ to $0.05$. The network predicts the injected noise. Auxiliary losses use the implied clean estimate $\hat X=(z_t-\sqrt{1-\bar\alpha_t}\,e_\theta)/\sqrt{\bar\alpha_t}$, decoded to physical units. Let $\rho(r)$ be Smooth L1, equal to $r^2/2$ for $|r|<1$ and $|r|-1/2$ otherwise. The five-class experiments used the following three objectives. The appendix gives the two objectives tested in the bus-only pilot.
 
 \begin{enumerate}\setlength{\itemsep}{4pt}
-\item \textbf{Noise prediction.} $\mathcal L_{\mathrm{noise}}=\operatorname{mean}[(e_\theta-\epsilon)^2]$. This is the common objective for the coordinate and velocity representations, including the route-conditioned velocity experiment.
-\item \textbf{Noise prediction plus segment-speed supervision.} From the decoded coordinate estimate, compute $\hat u_i=\|\hat p_i-\hat p_{i-1}\|/(T/199)$. The target $u_i^*$ is the duration-weighted average of native SUMO speed over that interval. Add $0.05\operatorname{mean}[\bar\alpha_t\,\rho(\log(1+\hat u_i)-\log(1+u_i^*))]$ to $\mathcal L_{\mathrm{noise}}$. This tests whether a direct speed target improves motion recovered from sampled coordinates.
-\item \textbf{Noise prediction plus integrated endpoint supervision.} Decode the velocity model's clean estimate into a starting position and velocities, integrate to get $\hat p_{199}$, and compare with the training endpoint $p^*_{199}$. For each axis $d$, divide the error by the grid-cell width $w_d$. Add $0.1\operatorname{mean}_{d,\mathrm{batch}}[\bar\alpha_t\,\rho((\hat p_{199,d}-p^*_{199,d})/w_d)]$ to $\mathcal L_{\mathrm{noise}}$. This tests whether training can reduce drift accumulated across the sequence.
+\item \textbf{Noise prediction.} $\mathcal L_{\mathrm{noise}}=\operatorname{mean}[(e_\theta-E)^2]$. This is the common objective for the coordinate and velocity representations, including the route-conditioned velocity experiment.
+\item \textbf{Noise prediction plus segment-speed supervision.} From the decoded coordinate estimate, compute $\hat u_i=\|\hat p_i-\hat p_{i-1}\|/(T/199)$. The target $u_i^*$ is the duration-weighted average of native SUMO speed over that interval. Add $0.05\operatorname{mean}[\bar\alpha_t\,\rho(\log(1+\hat u_i)-\log(1+u_i^*))]$ to $\mathcal L_{\mathrm{noise}}$. Neighbouring position errors can produce unrealistic speeds even when each coordinate is close to its target. This term supervises those local differences. The logarithm compresses high speeds and Smooth L1 bounds the slope at large residuals. The fixed coefficient 0.05 scales the auxiliary contribution to the shared denoising objective.
+\item \textbf{Noise prediction plus integrated endpoint supervision.} Decode the velocity model's clean estimate into a starting position and velocities, integrate to get $\hat p_{199}$, and compare with the training endpoint $p^*_{199}$. For each axis $d$, divide the error by the grid-cell width $w_d$. Add $0.1\operatorname{mean}_{d,\mathrm{batch}}[\bar\alpha_t\,\rho((\hat p_{199,d}-p^*_{199,d})/w_d)]$ to $\mathcal L_{\mathrm{noise}}$. The target couples all velocity intervals through their summed displacement. Dividing each axis by its cell width expresses drift in units of the requested arrival area and accounts for the rectangular cells. The coefficient 0.1 was held fixed across seeds. These comparisons test the two specified weights and do not select optimal coefficients.
 \end{enumerate}
 The $\bar\alpha_t$ factors reduce the weight of auxiliary targets at high noise. At generation we start from Gaussian noise and run 100 deterministic denoising diffusion implicit model (DDIM) steps. Speed-quantile guidance modifies these sampling steps. Arc-length retiming combines the two sampled outputs after denoising.
 
@@ -78,7 +100,7 @@ With segment-speed training loss & 0.9576 & 0.8901\\
 With speed-quantile sampling guidance & 0.8714 & 0.8363\\\bottomrule
 \end{tabular}\end{center}
 
-For supplied labels, speed guidance reduced mean W1 by 0.0456 and 0.0468 m/s. Acceleration W1 changed from 0.1514 to 0.1504 and remained 0.1542 at the second seed. Hotspot F1 changed from 0.95 to 0.94 and remained 0.95, respectively. The auxiliary loss raised average speed error. Sampling guidance lowered it in all five classes at both seeds. In a diagnostic on observed bus trips, shuffling speeds preserved the speed distribution and shortened the median low-speed spell from 29.0 to 13.1 s. The bus-only terminal-loss experiment in the appendix tests the same ordering issue on sampled coordinates. We then tested whether generating the velocity sequence could capture the timing of slow segments. \record{general-speed-class/REPORT.md}{Supervision and guidance} $\cdot$ \record{terminal-bus/REPORT.md}{Bus diagnostic}
+For supplied labels, speed guidance reduced mean W1 by 0.0456 and 0.0468 m/s. Acceleration W1 changed from 0.1514 to 0.1504 and remained 0.1542 at the second seed. Hotspot F1 changed from 0.95 to 0.94 and remained 0.95, respectively. The 0.05 auxiliary loss raised average speed error at both seeds. We therefore used plain coordinate denoising for the route generator. Sampling guidance lowered it in all five classes at both seeds. In a diagnostic on observed bus trips, shuffling speeds preserved the speed distribution and shortened the median low-speed spell from 29.0 to 13.1 s. The bus-only terminal-loss experiment in the appendix tests the same ordering issue on sampled coordinates. We then tested whether generating the velocity sequence could capture the timing of slow segments. \record{general-speed-class/REPORT.md}{Supervision and guidance} $\cdot$ \record{terminal-bus/REPORT.md}{Bus diagnostic}
 
 \section*{2. Velocity diffusion}
 To isolate the effect of representation, we trained a new matched pair of coordinate and velocity models for each of seeds 42 and 43. Both used noise prediction, 10 epochs, batch size 205 and 9,760 AdamW updates, with gradient clipping at 1 and cosine decay from $2\times10^{-4}$ to $2\times10^{-5}$. We sampled the final checkpoints on the same requests and noise. The epoch loop keeps the last partial batch. With 200,000 trips per fit, the earlier comparison has $50\lceil200000/1024\rceil=9800$ updates and this one has $10\lceil200000/205\rceil=9760$. They differ in data exposure. Each comparison uses its own coordinate baseline.
@@ -99,26 +121,27 @@ Hotspot F1 $\uparrow$ & 0.950 / 0.930 & 0.800 / 0.820\\
 Destination cell hit (\%) $\uparrow$ & 71.7 / 70.5 & 38.2 / 37.7\\\bottomrule
 \end{tabular}\end{center}
 
-Figure 1 separates the motion and arrival measures by class. For taxis, for example, seed-42 speed W1 fell from 1.426 to 0.308 m/s, while the destination hit rate fell from 62.8 to 33.3 percent. The two maps per vehicle in the appendix show the same distinction at individual-trip scale. Read colours as speeds and crosses as arrivals. Generating velocities improved speed and acceleration W1 at both seeds. Destination hits fell by about 33 points. Summed velocity errors move the endpoint even when individual speeds resemble the observed distribution. \record{velocity-class-control/STATS.md}{Per-class scores}
+Figure~\ref{fig:f1} separates the motion and arrival measures by class. For taxis, for example, seed-42 speed W1 fell from 1.426 to 0.308 m/s, while the destination hit rate fell from 62.8 to 33.3 percent. Two trips per class illustrate the same comparison for bicycles (Fig.~\ref{fig:bicycle}), buses (Fig.~\ref{fig:bus}), motorcycles (Fig.~\ref{fig:motorcycle}), cars (Fig.~\ref{fig:passenger}) and taxis (Fig.~\ref{fig:taxi}). Within each panel, compare the colour along the path for speed fidelity and the final cross for drift. Generating velocities improved speed and acceleration W1 at both seeds. Destination hits fell by about 33 points. Summed velocity errors move the endpoint even when individual speeds resemble the observed distribution. \record{velocity-class-control/STATS.md}{Per-class scores}
 
 \section*{3. Vehicle-label effects}
-We held each request and its noise fixed and switched the speed or coordinate model's vehicle label. We matched observed bus and bicycle trips one-to-one by request. One-to-one minimum-cost assignment uses the sum of absolute standardized attribute gaps, the cyclic departure-bin gap divided by 36, and the sum of cell-axis gaps divided by two. An eligible match requires departure within three hours on a circular clock, origin and destination within two cells per axis, and a difference of at most 0.75 training standard deviations for each continuous attribute. We then retain pairs with requested mean speeds within 0.50 m/s. This yielded 53 observed pairs. For each member, we generated both labels and averaged the bus-minus-bicycle changes across the two requests. The observed column compares the two matched trips.
+We held each request and its noise fixed and switched the speed or coordinate model's vehicle label. We matched observed bus and bicycle trips one-to-one by request. The matching rule in Figure~\ref{fig:f4} includes a maximum requested mean-speed gap of 0.50 m/s. This yielded 53 observed pairs. For each member, we generated both labels and averaged the bus-minus-bicycle changes across the two requests. The observed column compares the two matched trips.
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
 Bus minus bicycle & SUMO & Coordinates (42 / 43) & Velocities (42 / 43)\\\midrule
-Time below 1 m/s (percentage points) & +39.6 & +2.54 / +2.90 & +26.1 / +25.1\\
+Time below 1 m/s (percentage points) & +39.62 & +2.54 / +2.90 & +26.08 / +25.09\\
 Low-speed entries per 10 min & +7.87 & +0.54 / +0.74 & +5.40 / +5.13\\
 90th-percentile speed (m/s) & +7.38 & +1.00 / +0.89 & +5.35 / +5.14\\
 Mean absolute acceleration (m/s$^2$) & +0.363 & +0.074 / +0.050 & +0.268 / +0.254\\\bottomrule
 \end{tabular}\end{center}
-Figure 4 illustrates the fixed-request intervention. Across pairs, the fraction of the observed low-speed time gap recovered was $26.083/39.623=65.8\%$ and $25.092/39.623=63.3\%$ for velocity diffusion. In 253 matched car--motorcycle pairs, it also recovered a reduction of 0.070/0.074 m/s$^2$ in mean absolute acceleration, against 0.093 m/s$^2$ in SUMO. \record{velocity-class-control/BALANCE.md}{Matching and uncertainty}
+Figure~\ref{fig:f4} illustrates the fixed-request intervention. Across pairs, the fraction of the observed low-speed time gap recovered was $26.083/39.623=65.8\%$ and $25.092/39.623=63.3\%$ for velocity diffusion. For the 253 matched passenger-car/motorcycle pairs, the contrast is passenger car minus motorcycle. SUMO mean absolute acceleration changed by $-0.092854$ m/s$^2$; velocity diffusion gave $-0.069503$ and $-0.073980$ m/s$^2$. Dividing each signed change by $-0.092854$ gives 74.9\% and 79.7\%. The corresponding coordinate-model changes were positive ($+0.0102$ and $+0.0171$ m/s$^2$). The two-thirds estimate concerns bus--bicycle low-speed time. \record{velocity-class-control/BALANCE.md}{Matching and uncertainty}
 
-\begin{center}\includegraphics[width=0.82\linewidth,height=0.26\textheight,keepaspectratio]{motion-and-endpoints.png}\end{center}
-{\small Figure 1. Speed error and endpoint accuracy by vehicle class.}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.82\linewidth,height=0.22\textheight,keepaspectratio]{motion-and-endpoints.png}
+\captionof{figure}{Speed error and endpoint accuracy by vehicle class.}\label{fig:f1}\end{minipage}\end{center}
 
 \newpage
 \section*{4. Combining route and motion}
-We first retrained the velocity model with the endpoint loss at both seeds, keeping its training data, budget and validation requests fixed. Median endpoint error fell from 342 to 291 m and from 350 to 282 m. Destination hits improved at both seeds. Speed W1 moved in opposite directions across seeds. \record{velocity-endpoint/RESULTS.md}{Endpoint loss and maps}
+We first retrained the velocity model with the endpoint loss at both seeds, keeping its training data, budget and validation requests fixed. Median endpoint error fell from 342 to 291 m and from 350 to 282 m. Destination hits improved at both seeds. Speed W1 moved in opposite directions across seeds. We retained the plain velocity model: in the combined pipeline the velocity draw controls timing, while the coordinate route already fixes the endpoint. \record{velocity-endpoint/RESULTS.md}{Endpoint loss and maps}
 
 For the combined model, coordinate diffusion supplies a polyline of length $L$ and velocity diffusion supplies speeds $u_i$. At output step $j$, we interpolate the polyline at distance
 \[
@@ -146,7 +169,7 @@ Requested destination hit (\%) $\uparrow$ & 71.7 & 71.7 & 70.5 & 70.5\\
 Bus minus bicycle, low-speed time (pp) & 25.99 & 24.45 & 25.06 & 24.79\\
 Bus minus bicycle, entries / 10 min & 5.41 & 5.00 & 5.10 & 5.07\\\bottomrule
 \end{tabular}\end{center}
-Figure 5 compares final speed curves on identical route geometry. Within-trip W1 (one distance per generated/observed trip, then averaged) rose from 1.1506 to 1.1630 and from 1.0715 to 1.0776 m/s. The pooled speed metric moved in opposite directions across seeds. On the same seed-42 routes, the two conditioned models scored 0.7924 and 0.7925 m/s. With seed-43 routes, the second model scored 0.6292 m/s. Generated and observed bend profiles had a median within-pair correlation of 0.304 and 0.294 on 5,000 sampled training pairs per seed. We carried the original combination into frozen testing. \record{route-conditioned-clock/RESULTS.md}{Fixed-route comparison}
+Figure~\ref{fig:f5} compares final speed curves on identical route geometry. Within-trip W1 (one distance per generated/observed trip, then averaged) rose from 1.1506 to 1.1630 and from 1.0715 to 1.0776 m/s. The pooled speed metric moved in opposite directions across seeds. On the same seed-42 routes, the two conditioned models scored 0.7924 and 0.7925 m/s. With seed-43 routes, the second model scored 0.6292 m/s. Generated and observed bend profiles had a median within-pair correlation of 0.304 and 0.294 on 5,000 sampled training pairs per seed. Giving the velocity generator the 17 route features did not consistently lower either pooled or within-trip speed error. We carried the plain combination into frozen testing. \record{route-conditioned-clock/RESULTS.md}{Fixed-route comparison}
 
 \newpage
 \section*{6. Frozen SUMO test}
@@ -165,7 +188,7 @@ Hotspot F1 & 0.960 & 0.960 & 0.930 & 0.930\\
 \bottomrule\end{tabular}\end{center}
 The relative reduction in five-class mean speed W1 was $(1.2041-0.7753)/1.2041=35.6\%$ at seed 42 and $(1.0859-0.6349)/1.0859=41.5\%$ at seed 43. Speed W1 fell for every class at both seeds, with the largest absolute drop for buses. Every start and end coordinate exactly matched the coordinate baseline. Length JS increased. Sampling the same polyline at different times can change the measured length because the metric sums straight-line distances between output points.
 
-For the 117 observed bus--bicycle pairs selected by the same matching rule, we generated both labels per request while fixing its route and noise. For low-speed time the generated contrast divided by the observed contrast was $24.623/40.003=61.6\%$ and $24.520/40.003=61.3\%$. The corresponding ratios for entry frequency were $4.917/7.990=61.5\%$ and $4.818/7.990=60.3\%$. Figure 2 shows individual switches. Figure 3 pairs each test map with its speed curve, so timing changes can be inspected along the same path. This establishes control over stop--go behaviour on new simulation episodes of the same network. The destination results measure arrival at a requested grid cell. Road connectivity and transfer to other networks remain open evaluation questions. \record{locked-test/RESULTS.md}{Per-class test results}
+For the 117 observed bus--bicycle pairs selected by the same matching rule, we generated both labels per request while fixing its route and noise. For low-speed time the generated contrast divided by the observed contrast was $24.623/40.003=61.6\%$ and $24.520/40.003=61.3\%$. The corresponding ratios for entry frequency were $4.917/7.990=61.5\%$ and $4.818/7.990=60.3\%$. Figure~\ref{fig:f2} shows individual switches. Figure~\ref{fig:f3} pairs each test map with its speed curve, so timing changes can be inspected along the same path. This establishes control over stop--go behaviour on new simulation episodes of the same network. The destination results measure arrival at a requested grid cell. Road connectivity and transfer to other networks remain open evaluation questions. \record{locked-test/RESULTS.md}{Per-class test results}
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
 Bus minus bicycle & SUMO & Combined 42 & Combined 43\\\midrule
@@ -173,45 +196,53 @@ Low-speed time (percentage points) & +40.00 & +24.62 & +24.52\\
 Low-speed entries per 10 min & +7.99 & +4.92 & +4.82\\
 90th-percentile speed (m/s) & +7.38 & +4.49 & +4.38\\
 \bottomrule\end{tabular}\end{center}
-\begin{center}\includegraphics[width=0.88\linewidth,height=0.22\textheight,keepaspectratio]{../../docs/results/locked-test/swap-42.png}\end{center}
-{\small Figure 2. Test speed profiles for the same route under bicycle and bus labels. \record{locked-test/swap-43.png}{Seed 43}}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.88\linewidth,height=0.22\textheight,keepaspectratio]{../../docs/results/locked-test/swap-42.png}
+\captionof{figure}{Test speed profiles for the same route under bicycle and bus labels. \record{locked-test/swap-43.png}{Seed 43}}\label{fig:f2}\end{minipage}\end{center}
 
 {\small Zhu et al. (2023). \href{https://proceedings.neurips.cc/paper_files/paper/2023/hash/cd9b4a28fb9eebe0430c3312a4898a41-Abstract.html}{DiffTraj: Generating GPS Trajectory with Diffusion Probabilistic Model}. NeurIPS.}
 
 \clearpage
 \section*{Discussion}
 \textbf{Which speed signal reaches the generated trip?}
-The auxiliary coordinate loss compares interval speeds at corresponding times on a denoised training example. Two valid trips with the same request may brake at different times. The quantile correction instead acts on the actual draw and permits braking anywhere. This difference is consistent with its lower pooled speed error. It also explains why a better speed histogram alone gives weak evidence about stop duration: permuting observed intervals left the histogram unchanged while more than halving the median slow spell.
+The auxiliary coordinate loss compares interval speeds at corresponding times on a denoised training example. Two valid trips with the same request may brake at different times. The quantile correction instead acts on the actual draw and permits braking anywhere. In the paired draws the training penalty increased pooled W1 at both seeds; the sampling correction reduced it at both. This favours distribution feedback for that metric. The bus pilot narrowed the deficit in low-speed time while increasing excess entries, so improving the marginal distribution did not resolve stop timing. It also explains why a better speed histogram alone gives weak evidence about stop duration: permuting observed intervals left the histogram unchanged while more than halving the median slow spell.
 
 \textbf{Why separate route from timing?}
 Velocity tokens directly encode changes in position. Matching their magnitudes can improve speed while small persistent vector errors accumulate under integration. On validation, median net bearing error was 4.08 and 4.18 degrees for velocity diffusion, and median absolute error in net displacement magnitude was 194 and 186 m. Both components affect arrival. Endpoint supervision reduced drift at both seeds, yet the best hit rate with that objective was 48.6\%. The combined generator instead takes a route from the coordinate model, which already had stronger spatial scores, then uses the velocity magnitudes to assign times along it. This requires two model draws and inherits any error in the sampled route. \record{velocity-class-control/DIRECTION.md}{Displacement diagnostic}
 
 \textbf{Why did the extra route features add little?}
-During training, a sampled route and an observed speed profile shared a request. A bend on the sampled path could occur at a different distance from a bend encountered by the observed vehicle. The weak bend-profile correlations support this explanation. Route length also overlaps with the distance supplied in the header. The experiment varied length and turning jointly, so their individual contributions remain unresolved.
+During training, a sampled route and an observed speed profile shared a request. A bend on the sampled path could occur at a different distance from a bend encountered by the observed vehicle. The weak bend-profile correlations support this explanation. The additional features slightly reduced pooled speed W1 at seed 42 and increased it at seed 43; the paired within-trip error increased at both. Route length also overlaps with the distance supplied in the header. The experiment varied length and turning jointly, so their individual contributions remain unresolved.
 
 \textbf{What does retiming preserve?}
-Arc-length interpolation fixes the endpoints and order of travel along the polyline. Its scale factor changes absolute speeds. At 200 positions, an interval spanning a bend measures the straight chord between its endpoints. Moving the observation times changes which bends are spanned, hence the reported trip lengths. It also changes how many observations fall in a slow-moving cell. These mechanisms allow length JS and density JS to worsen even when OD JS is identical. Figures 2 and 3 show the two comparisons separately: label changes on a fixed route and retiming relative to the coordinate baseline.
+Arc-length interpolation fixes the endpoints and order of travel along the polyline. Its scale factor changes absolute speeds. At 200 positions, an interval spanning a bend measures the straight chord between its endpoints. Moving the observation times changes which bends are spanned, hence the reported trip lengths. It also changes how many observations fall in a slow-moving cell. In the frozen test, length JS and density JS increased at both seeds. Longer sampling intervals across individual bends can shorten measured chords, and slower travel changes the time weight of visited cells. OD JS stayed identical because it counts only the endpoint cells. Figures~\ref{fig:f2} and~\ref{fig:f3} show the two comparisons separately: label changes on a fixed route and retiming relative to the coordinate baseline.
 
 \section*{Conclusions}
-On unseen episodes of the same SUMO network, the two-model generator improved speed and acceleration distributions for the primary five-class comparison and retained every sampled endpoint. Under a fixed route, request and noise, a bus label increased low-speed time and entries relative to a bicycle label in the direction observed in matched simulated trips. The size of that contrast was smaller than the simulator's. The observed reference pairs have similar requests, whereas the generated comparisons change one input exactly. These results establish conditional control for the supported comparison.
+\textbf{Validated findings.} On unseen episodes of the same SUMO network, the two-model generator improved speed and acceleration distributions for the primary five-class comparison and retained every sampled endpoint. Under a fixed route, request and noise, a bus label increased low-speed time and entries relative to a bicycle label in the direction observed in matched simulated trips. The size of that contrast was smaller than the simulator's. The observed reference pairs have similar requests, whereas the generated comparisons change one input exactly. These results establish conditional control for the supported comparison.
 
-The thesis can use coordinate DiffTraj as its spatial baseline and the combined model as its evaluated speed-and-class extension. Its inputs include duration and mean speed. Predicting those inputs, verifying that each segment follows connected roads, placing stops at scheduled stations, and transferring to observed traffic or a different network require separate evidence. The maps illustrate individual draws and the two training seeds describe repeatability on this release.
+\textbf{Scope.} The experiment conditions on supplied trip summaries, including mean speed and duration. A destination-cell hit measures arrival in a rectangle about 624 by 397 m. Two seeds on the same simulated network establish repeatability under this protocol; individual stop placement, connected-road travel and transfer to measured traffic require their own evaluations.
 
+\textbf{Implications for the thesis.} The Porto reproduction supplies the coordinate baseline. The MoST study establishes what the speed-and-class extension adds under fixed requests: improved motion distributions, partial class-specific timing and inherited spatial accuracy. The next evaluation should use development data to separate two sources of residual error: the coordinate model's sampled length relative to the requested distance, and the change in measured length when 200 timed points sample its bends. A road-matching check can then measure connected travel along the generated polyline. These are proposed tests.
 \newpage
 \section*{Frozen test trajectories}
-\begin{center}\includegraphics[width=\linewidth,height=0.81\textheight,keepaspectratio]{../../docs/results/locked-test/map-42.png}\end{center}
-{\small Figure 3. First test request per class at seed 42. Columns show SUMO, coordinate diffusion, the combined model and speed over time. Map colours show speed. \record{locked-test/map-43.png}{Seed 43}}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=\linewidth,height=0.81\textheight,keepaspectratio]{../../docs/results/locked-test/map-42.png}
+\captionof{figure}{First test request per class at seed 42. Columns show SUMO, coordinate diffusion, the combined model and speed over time. Map colours show speed. \record{locked-test/map-43.png}{Seed 43}}\label{fig:f3}\end{minipage}\end{center}
 
 \newpage
 \section*{Validation trajectories}
-\begin{center}\includegraphics[width=\linewidth,height=0.37\textheight,keepaspectratio]{trips-42.png}\end{center}
-{\small Figure 4. Vehicle-label swaps under coordinate and velocity diffusion. \record{velocity-class-control/trips-43.png}{Seed 43}}
-\begin{center}\includegraphics[width=\linewidth,height=0.43\textheight,keepaspectratio]{../../docs/results/route-conditioned-clock/map-43.png}\end{center}
-{\small Figure 5. Both timing models use the same generated polyline. \record{route-conditioned-clock/map-42.png}{Seed 42}}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=\linewidth,height=0.51\textheight,keepaspectratio]{trips-42.png}
+\captionof{figure}{Changing the vehicle label at fixed request and noise, seed 42. The left panels show velocity-model paths; the middle and right panels compare speed over elapsed time for velocity and coordinate diffusion. \record{velocity-class-control/trips-43.png}{Seed 43}}\label{fig:f4}\end{minipage}\end{center}
+\textbf{Selecting comparable trips.} One-to-one minimum-cost assignment uses the sum of absolute standardized attribute gaps, the cyclic departure-bin gap divided by 36, and the sum of cell-axis gaps divided by two. An eligible match requires departure within three hours on a circular clock, origin and destination within two cells per axis, and a difference of at most 0.75 training standard deviations for each continuous attribute. We then retain pairs with requested mean speeds within 0.50 m/s. The panels illustrate individual draws. The signed contrasts in Section 3 average the label changes at both requests in each matched pair.
+
+\newpage\section*{Validation trajectories with geometry conditioning}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=\linewidth,height=0.76\textheight,keepaspectratio]{../../docs/results/route-conditioned-clock/map-43.png}
+\captionof{figure}{Seed 43. Both timing models use the same generated polyline. Map colours and the speed traces in the last column show which parts of that path are traversed slowly or quickly. \record{route-conditioned-clock/map-42.png}{Seed 42}}\label{fig:f5}\end{minipage}\end{center}
 
 \newpage
 \section*{Appendix. Speed losses on sampled bus trajectories}
-\textbf{Question and control.} Would a loss applied to a sampled trajectory capture slow spells more accurately? Starting from each single-class coordinate baseline, we fixed its first 97 DDIM steps and updated only the output convolution over the last three steps. Two variants used the same 2,048 training requests, 128 AdamW updates, batch 32, gradient clip 1 and cosine learning rate from $10^{-4}$ to $10^{-5}$. Both sampled all 1,000 validation bus requests with the baseline noise. The baseline had been trained on 40,000 bus trips for 50 epochs at batch 205 (9,800 updates).
+\textbf{Question and control.} Section 1 improved pooled speed W1 by guiding sampled quantiles, but a histogram discards temporal order. Here we asked whether measuring a loss directly on sampled coordinates could lengthen slow spells. Starting from each single-class coordinate baseline, we fixed its first 97 DDIM steps and updated only the output convolution over the last three steps. Two variants used the same 2,048 training requests, 128 AdamW updates, batch 32, gradient clip 1 and cosine learning rate from $10^{-4}$ to $10^{-5}$. Both sampled all 1,000 validation bus requests with the baseline noise. Caching the 97-step prefix isolates a small change at the output and makes backpropagation through a sampled trip practical. Updating only the last convolution limits how much the pretrained generator can change. Two passes over the same 2,048 requests at batch 32 give $2(2048/32)=128$ updates, an equal adaptation budget for both losses. The baseline had been trained on 40,000 bus trips for 50 epochs at batch 205 (9,800 updates).
 
 \textbf{Objectives.} Let $\ell_i=\log(1+u_i)$ for speeds from the final sampled coordinates, and let $\ell_i^*$ denote the observed counterpart on the same 200-point clock. Angle brackets denote means over the indexed elements and training batch. For coordinate displacement $d$ in metres from the baseline draw, both variants include
 \[
@@ -233,36 +264,41 @@ Low-speed time error (pp) & $-13.26/-13.62$ & $-12.39/-12.78$ & $-12.09/-12.68$\
 Entry error per 10 min & $+0.17/+0.14$ & $+0.41/+0.29$ & $+0.44/+0.31$\\
 Median slow spell (s) & 20.23 / 20.13 & 20.59 / 20.59 & 20.74 / 20.61\\\bottomrule
 \end{tabular}\end{center}
-Errors are generated minus observed. The distribution loss improved speed W1 and modestly lengthened spells, while increasing excess entries. The observed median spell was 29.01 s. This pilot motivated evaluating duration and frequency separately and was confined to buses. \record{terminal-bus/REPORT.md}{Bus experiment and metric audit}
+Errors are generated minus observed. For example, the seed-43 baseline spent $20.37\%$ of its time below 1 m/s, compared with $33.99\%$ in SUMO, giving $-13.62$ pp after rounding. The distribution loss improved speed W1 and modestly lengthened spells, while increasing excess entries. The observed median spell was 29.01 s. This pilot motivated evaluating duration and frequency separately and was confined to buses. \record{terminal-bus/REPORT.md}{Bus experiment and metric audit}
 
 \newpage\section*{Appendix. Road maps by vehicle: Bicycle}
-Two fixed validation requests, seed 42. Colour shows speed. Circles mark starts and crosses mark ends.
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/bicycle-1.png}\end{center}
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/bicycle-2.png}\end{center}
-{\small Top row shows SUMO, coordinate diffusion and speed supervision. Bottom row shows sampling guidance, the matched coordinate control and velocity diffusion.}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/bicycle-1.png}\par\medskip
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/bicycle-2.png}
+\captionof{figure}{Bicycle, two fixed validation requests at seed 42. Map colour gives speed. Circles and crosses mark departures and arrivals. In each request panel the top row shows SUMO, coordinate diffusion and segment-speed supervision. The bottom row shows quantile guidance, the matched-budget coordinate control and integrated velocity diffusion.}\label{fig:bicycle}
+\end{minipage}\end{center}
 
 \newpage\section*{Appendix. Road maps by vehicle: Bus}
-Two fixed validation requests, seed 42. Colour shows speed. Circles mark starts and crosses mark ends.
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/bus-1.png}\end{center}
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/bus-2.png}\end{center}
-{\small Top row shows SUMO, coordinate diffusion and speed supervision. Bottom row shows sampling guidance, the matched coordinate control and velocity diffusion.}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/bus-1.png}\par\medskip
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/bus-2.png}
+\captionof{figure}{Bus, two fixed validation requests at seed 42. Map colour gives speed. Circles and crosses mark departures and arrivals. In each request panel the top row shows SUMO, coordinate diffusion and segment-speed supervision. The bottom row shows quantile guidance, the matched-budget coordinate control and integrated velocity diffusion.}\label{fig:bus}
+\end{minipage}\end{center}
 
 \newpage\section*{Appendix. Road maps by vehicle: Motorcycle}
-Two fixed validation requests, seed 42. Colour shows speed. Circles mark starts and crosses mark ends.
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/motorcycle-1.png}\end{center}
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/motorcycle-2.png}\end{center}
-{\small Top row shows SUMO, coordinate diffusion and speed supervision. Bottom row shows sampling guidance, the matched coordinate control and velocity diffusion.}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/motorcycle-1.png}\par\medskip
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/motorcycle-2.png}
+\captionof{figure}{Motorcycle, two fixed validation requests at seed 42. Map colour gives speed. Circles and crosses mark departures and arrivals. In each request panel the top row shows SUMO, coordinate diffusion and segment-speed supervision. The bottom row shows quantile guidance, the matched-budget coordinate control and integrated velocity diffusion.}\label{fig:motorcycle}
+\end{minipage}\end{center}
 
 \newpage\section*{Appendix. Road maps by vehicle: Passenger car}
-Two fixed validation requests, seed 42. Colour shows speed. Circles mark starts and crosses mark ends.
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/passenger-1.png}\end{center}
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/passenger-2.png}\end{center}
-{\small Top row shows SUMO, coordinate diffusion and speed supervision. Bottom row shows sampling guidance, the matched coordinate control and velocity diffusion.}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/passenger-1.png}\par\medskip
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/passenger-2.png}
+\captionof{figure}{Passenger car, two fixed validation requests at seed 42. Map colour gives speed. Circles and crosses mark departures and arrivals. In each request panel the top row shows SUMO, coordinate diffusion and segment-speed supervision. The bottom row shows quantile guidance, the matched-budget coordinate control and integrated velocity diffusion.}\label{fig:passenger}
+\end{minipage}\end{center}
 
 \newpage\section*{Appendix. Road maps by vehicle: Taxi}
-Two fixed validation requests, seed 42. Colour shows speed. Circles mark starts and crosses mark ends.
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/taxi-1.png}\end{center}
-\begin{center}\includegraphics[width=0.97\linewidth]{maps/taxi-2.png}\end{center}
-{\small Top row shows SUMO, coordinate diffusion and speed supervision. Bottom row shows sampling guidance, the matched coordinate control and velocity diffusion.}
+\begin{center}\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/taxi-1.png}\par\medskip
+\includegraphics[width=0.96\linewidth,height=0.37\textheight,keepaspectratio]{maps/taxi-2.png}
+\captionof{figure}{Taxi, two fixed validation requests at seed 42. Map colour gives speed. Circles and crosses mark departures and arrivals. In each request panel the top row shows SUMO, coordinate diffusion and segment-speed supervision. The bottom row shows quantile guidance, the matched-budget coordinate control and integrated velocity diffusion.}\label{fig:taxi}
+\end{minipage}\end{center}
 
 \end{document}
