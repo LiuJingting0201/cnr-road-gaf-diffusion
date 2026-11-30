@@ -32,11 +32,11 @@ Each request describes an observed trip by its five-minute departure bin, distan
 \textbf{Spatial grid.} The training paths span $[-0.164,9978.000]$ m east and $[0.044,6359.290]$ m north. On axis $d$, let $[a_d,b_d]$ be this range and $w_d=(b_d-a_d)/16$ the cell width. Each cell spans 623.635 m east and 397.453 m north. For a position $p$, the axis indices, cell ID $k$ and cell centre $c_k$ are
 \begin{align*}
  i_d&=\min\!\left(15,\max\!\left(0,\left\lfloor\frac{p_d-a_d}{w_d}\right\rfloor\right)\right),\quad d\in\{x,y\},\qquad k=16i_x+i_y,\\
- c_k&=\big(a_x+(\lfloor k/16\rfloor+0.5)w_x,\;a_y+((k\bmod16)+0.5)w_y\big).
+ c_k&=\big(a_x+(\lfloor k/16\rfloor+0.5)w_x,\quad a_y+((k\bmod16)+0.5)w_y\big).
 \end{align*}
 The grid specifies coarse departure and arrival areas.
 
-\textbf{Scaling.} For a scalar component $q$, the network receives $(q-\mu)/\sigma$ and decoding restores $q=\mu+\sigma q_{\rm norm}$. Means and population standard deviations are fitted on training data and reused for both held-out splits. Coordinate statistics pool all training positions per axis: $(\mu_x,\mu_y)=(4342.120,2329.835)$ m and $(\sigma_x,\sigma_y)=(1650.692,1196.701)$ m. Each continuous request field $(D,T,N,D/(N-1),D/T)$ has its own mean and scale; departure bin, cell IDs and vehicle label are categorical indices. For the velocity model, token zero represents $p_0-c_k$ in metres. Tokens 1 through 199 represent Cartesian velocities in m/s. All five classes share one pair of axis-wise statistics for the offset and another for all velocity intervals. Offset means are $(4.992,-6.503)$, scales $(183.969,109.845)$; velocity means are $(-0.050,-0.087)$, scales $(7.132,6.909)$.
+\textbf{Scaling.} For a scalar component $q$, the network receives $(q-\mu)/\sigma$ and decoding restores $q=\mu+\sigma q_{\rm norm}$. Means and population standard deviations are fitted on training data and reused for both held-out splits. Coordinate statistics pool all training positions per axis: $(\mu_x,\mu_y)=(4342.120,\,2329.835)$ m and $(\sigma_x,\sigma_y)=(1650.692,1196.701)$ m. Each continuous request field $(D,T,N,D/(N-1),D/T)$ has its own mean and scale; departure bin, cell IDs and vehicle label are categorical indices. For the velocity model, token zero represents $p_0-c_k$ in metres. Tokens 1 through 199 represent Cartesian velocities in m/s. All five classes share one pair of axis-wise statistics for the offset and another for all velocity intervals. Offset means are $(4.992,-6.503)$, scales $(183.969,109.845)$; velocity means are $(-0.050,-0.087)$, scales $(7.132,6.909)$.
 
 \newpage\section*{Network}
 We use the released DiffTraj temporal U-Net. Its input and output each have two channels and 200 sequence positions. A 1D convolution maps the input to 128 channels. Four encoder levels use widths $(128,256,256,256)$ and two residual blocks per level. Strided convolutions reduce the sequence length from 200 to 100, 50 and 25. The bottleneck applies self-attention between two residual blocks. The decoder doubles the resolution with nearest-neighbour upsampling and convolution, concatenates encoder features through skip connections, and applies three residual blocks per level. Each block uses group normalization, a sigmoid linear unit (SiLU), two 1D convolutions and dropout of 0.1. A final convolution predicts noise in the two channels.
@@ -63,24 +63,24 @@ Final combination & Separate coordinate and plain velocity draws & Transfer spee
 \textbf{Generating a timestamped trip.} For a request and a class, draw one two-channel Gaussian array and reuse it for both generators, as in the paired evaluation.
 \begin{enumerate}
 \item Run the coordinate denoiser and invert the position scaling to get a polyline $r$ in metres. Its arc length $L$ and its endpoints are now fixed.
-\item Run the plain velocity denoiser with the same header, class and initial noise. Invert the offset and velocity scales separately. The standalone velocity decoder adds the offset to $c_k$ and integrates the signed vectors at $\Delta t=T/199$. Their magnitudes $u_i=\|v_i\|$ supply the timing for the combined generator.
+\item Run the plain velocity denoiser with the same header, class and initial noise. Invert the offset and velocity scales separately. In the combined generator, the magnitudes $u_i=\|v_i\|$ set the pace along the route $r$. For standalone evaluation, the decoder adds the start offset to $c_k$ and integrates the velocity vectors at intervals of $\Delta t=T/199$.
 \item Accumulate $u_i\Delta t$, divide by the total to obtain a fractional progress sequence, and interpolate the polyline at the corresponding arc lengths (Section 4). Return each interpolated coordinate with elapsed time $j\Delta t$. Label-switch tests keep $r$ and the noise fixed while changing the velocity denoiser's class input.
 \end{enumerate}
 
 \newpage\section*{Training objectives}
-For a clean sequence $X\in\mathbb R^{2\times200}$, draw independent standard normal noise $\epsilon_{dj}$ for each channel $d$ and position $j$. The diffusion index $t=0,\ldots,499$ counts noise levels. The noise variance $\beta_t$ increases linearly from $10^{-4}$ to $0.05$, giving retained signal power $\bar\alpha_t=\prod_{k=0}^{t}(1-\beta_k)$. The forward process and the clean estimate implied by the noise prediction $e_\theta$ are
+For a clean sequence $X\in\mathbb R^{2\times200}$, draw independent standard normal noise $\epsilon_{dj}$ for each channel $d$ and position $j$. The diffusion index $t=0,\ldots,499$ counts noise levels. The noise variance $\beta_t$ increases linearly from $10^{-4}$ to $0.05$, giving retained signal power $\overline{\alpha}_t=\prod_{k=0}^{t}(1-\beta_k)$. The forward process and the clean estimate implied by the noise prediction $e_\theta$ are
 \[
- z_t=\sqrt{\bar\alpha_t}\,X+\sqrt{1-\bar\alpha_t}\,\epsilon,
- \qquad \hat X=\frac{z_t-\sqrt{1-\bar\alpha_t}\,e_\theta}{\sqrt{\bar\alpha_t}} .
+ z_t=\sqrt{\overline{\alpha}_t}\,X+\sqrt{1-\overline{\alpha}_t}\,\epsilon,
+ \qquad \hat X=\frac{z_t-\sqrt{1-\overline{\alpha}_t}\,e_\theta}{\sqrt{\overline{\alpha}_t}} .
 \]
 We decode $\hat X$ to physical units for the two auxiliary losses. Both use Smooth L1, $\rho(r)=r^2/2$ for $|r|<1$ and $|r|-1/2$ otherwise.
 
 \begin{enumerate}\setlength{\itemsep}{4pt}
 \item \textbf{Noise prediction.} $\mathcal L_{\mathrm{noise}}=\operatorname{mean}[(e_\theta-\epsilon)^2]$. This is the common objective for the coordinate and velocity representations, including the route-conditioned velocity experiment.
-\item \textbf{Noise prediction plus segment-speed supervision.} From the decoded coordinate estimate, compute $\hat u_i=\|\hat p_i-\hat p_{i-1}\|/(T/199)$. The target $u_i^*$ is the duration-weighted average of native SUMO speed over that interval. Add $\lambda_v\,\operatorname{mean}[\bar\alpha_t\,\rho(\log(1+\hat u_i)-\log(1+u_i^*))]$ to $\mathcal L_{\mathrm{noise}}$. Neighbouring position errors can produce unrealistic speeds even when each coordinate is close to its target. This term supervises those local differences. The logarithm compresses high speeds and Smooth L1 bounds the slope at large residuals. The fixed weight in this loss is $\lambda_v=0.05$.
-\item \textbf{Noise prediction plus integrated endpoint supervision.} Decode the velocity model's clean estimate into a starting position and velocities, integrate to get $\hat p_{199}$, and compare with the training endpoint $p^*_{199}$. For each axis $d$, divide the error by the grid-cell width $w_d$. Add $0.1\operatorname{mean}_{d,\mathrm{batch}}[\bar\alpha_t\,\rho((\hat p_{199,d}-p^*_{199,d})/w_d)]$ to $\mathcal L_{\mathrm{noise}}$. The target couples all velocity intervals through their summed displacement. Dividing each axis by its cell width expresses drift in units of the requested arrival area and accounts for the rectangular cells. The coefficient 0.1 was held fixed across seeds.
+\item \textbf{Noise prediction plus segment-speed supervision.} From the decoded coordinate estimate, compute $\hat u_i=\|\hat p_i-\hat p_{i-1}\|/(T/199)$. The target $u_i^*$ is the duration-weighted average of native SUMO speed over that interval. Add $\lambda_v\,\operatorname{mean}[\overline{\alpha}_t\,\rho(\log(1+\hat u_i)-\log(1+u_i^*))]$ to $\mathcal L_{\mathrm{noise}}$. Neighbouring position errors can produce unrealistic speeds even when each coordinate is close to its target. This term supervises those local differences. The logarithm compresses high speeds and Smooth L1 bounds the slope at large residuals. The fixed weight in this loss is $\lambda_v=0.05$.
+\item \textbf{Noise prediction plus integrated endpoint supervision.} Decode the velocity model's clean estimate into a starting position and velocities, integrate to get $\hat p_{199}$, and compare with the training endpoint $p^*_{199}$. For each axis $d$, divide the error by the grid-cell width $w_d$. Add $0.1\operatorname{mean}_{d,\mathrm{batch}}[\overline{\alpha}_t\,\rho((\hat p_{199,d}-p^*_{199,d})/w_d)]$ to $\mathcal L_{\mathrm{noise}}$. The target couples all velocity intervals through their summed displacement. Dividing each axis by its cell width expresses drift in units of the requested arrival area and accounts for the rectangular cells. The coefficient 0.1 was held fixed across seeds.
 \end{enumerate}
-The $\bar\alpha_t$ factors reduce the weight of auxiliary targets at high noise. At generation we start from Gaussian noise and run 100 deterministic denoising diffusion implicit model (DDIM) steps. Speed-quantile guidance modifies these sampling steps. Arc-length retiming combines the two sampled outputs after denoising.
+The $\overline{\alpha}_t$ factors reduce the weight of auxiliary targets at high noise. At generation we start from Gaussian noise and run 100 deterministic denoising diffusion implicit model (DDIM) steps. Speed-quantile guidance modifies these sampling steps. Arc-length retiming combines the two sampled outputs after denoising.
 
 \section*{Evaluation measures}
 \begingroup\small
@@ -92,9 +92,9 @@ We express differences in low-speed time in percentage points (pp).
 
 \newpage
 \section*{1. Speed supervision and sampling guidance}
-Segment-speed supervision targets individual intervals during training. Quantile guidance adjusts the speed distribution of a sampled trip. To test the training loss, we trained paired coordinate models with and without it, using the same 200,000 trips, labels, seeds and 9,800 AdamW updates (50 epochs, batch size 1,024). To test sampling guidance, we reused the baseline weights and compared standard DDIM with guided DDIM at the same request and initial noise. The guided sampler retrieved 32 same-class training trips by duration and mean speed, took the median of their 10th, 25th, 50th, 75th and 90th speed percentiles, and used a Smooth L1 gradient to move the denoised coordinates toward those targets at each step. Each generated percentile is represented by an 11-value band of sorted log-speeds. The correction acts on interior points and is scaled to at most $2\bar\alpha_t$ metres per point per step in the clean estimate. For target percentile $a_q$, let $b_q$ denote the mean of the 11 sorted $\log(1+u_i)$ values centred on rank $\mathrm{round}(198q)$ (zero-indexed). With $E=\tfrac15\sum_q\rho(b_q-\log(1+a_q))$, the update to the clean position estimate in metres is
+Segment-speed supervision targets individual intervals during training. Quantile guidance adjusts the speed distribution of a sampled trip. To test the training loss, we trained paired coordinate models with and without it, using the same 200,000 trips, labels, seeds and 9,800 AdamW updates (50 epochs, batch size 1,024). To test sampling guidance, we reused the baseline weights and compared standard DDIM with guided DDIM at the same request and initial noise. The guided sampler retrieved 32 same-class training trips by duration and mean speed, took the median of their 10th, 25th, 50th, 75th and 90th speed percentiles, and used a Smooth L1 gradient to move the denoised coordinates toward those targets at each step. Each generated percentile is represented by an 11-value band of sorted log-speeds. The correction acts on interior points and is scaled to at most $2\overline{\alpha}_t$ metres per point per step in the clean estimate. For target percentile $a_q$, let $b_q$ denote the mean of the 11 sorted $\log(1+u_i)$ values centred on rank $\mathrm{round}(198q)$ (zero-indexed). With $E=\tfrac15\sum_q\rho(b_q-\log(1+a_q))$, the update to the clean position estimate in metres is
 \[
- \delta p_j=-2\bar\alpha_t\frac{\nabla_{p_j} E}{\max(10^{-8},\max_k\|\nabla_{p_k}E\|)},\quad 0<j<199,\qquad \delta p_0=\delta p_{199}=0.
+ \delta p_j=-2\overline{\alpha}_t\frac{\nabla_{p_j} E}{\max(10^{-8},\max_k\|\nabla_{p_k}E\|)},\quad 0<j<199,\qquad \delta p_0=\delta p_{199}=0.
 \]
 The sampler converts this correction to a noise-prediction update before the DDIM transition. Both comparisons measure speed W1 on 3,000 validation requests.
 \begin{center}\small
@@ -105,7 +105,7 @@ With segment-speed training loss & 0.9576 & 0.8901\\
 With speed-quantile sampling guidance & 0.8714 & 0.8363\\\bottomrule
 \end{tabular}\end{center}
 
-For supplied labels, speed guidance reduced mean W1 by 0.0456 and 0.0468 m/s. Acceleration W1 changed from 0.1514 to 0.1504 and remained 0.1542 at the second seed. Hotspot F1 changed from 0.95 to 0.94 and remained 0.95, respectively. The 0.05 auxiliary loss raised average speed error at both seeds. We therefore used plain coordinate denoising for the route generator. Sampling guidance lowered it in all five classes at both seeds. In a diagnostic on observed bus trips, shuffling speeds preserved the speed distribution and shortened the median low-speed spell from 29.0 to 13.1 s. The bus-only terminal-loss experiment in the appendix tests the same ordering issue on sampled coordinates. \record{general-speed-class/REPORT.md}{Supervision and guidance} $\cdot$ \record{terminal-bus/REPORT.md}{Bus diagnostic}
+For supplied labels, speed guidance reduced mean W1 by 0.0456 and 0.0468 m/s. Acceleration W1 changed from 0.1514 to 0.1504 and remained 0.1542 at the second seed. Hotspot F1 changed from 0.95 to 0.94 and remained 0.95, respectively. The 0.05 auxiliary loss raised average speed error at both seeds. We therefore used plain coordinate denoising for the route generator. Sampling guidance lowered it in all five classes at both seeds. Shuffling interval speeds on observed bus trips preserved their distribution but cut the median low-speed spell from 29.0 to 13.1 s. This dependence on interval order motivated the appendix experiment on terminal fine-tuning of sampled bus trajectories. \record{general-speed-class/REPORT.md}{Supervision and guidance} $\cdot$ \record{terminal-bus/REPORT.md}{Bus diagnostic}
 
 \section*{2. Velocity diffusion}
 Quantiles summarize how often a vehicle moves slowly, but discard the order of slow intervals. To learn that timing explicitly, we trained a new matched pair of coordinate and velocity models for each of seeds 42 and 43. Both used noise prediction, 10 epochs, batch size 205 and 9,760 AdamW updates, with gradient clipping at 1 and cosine decay from $2\times10^{-4}$ to $2\times10^{-5}$. We sampled the final checkpoints on the same requests and noise. The epoch loop keeps the last partial batch. With 200,000 trips per fit, the earlier comparison has $50\lceil200000/1024\rceil=9800$ updates and this one has $10\lceil200000/205\rceil=9760$. Each experiment therefore uses the coordinate baseline trained with its own batch size and update budget.
@@ -166,8 +166,7 @@ Coordinate route with velocity profile & \seedpair{71.7}{70.5} & \seedpair{0.793
 Retiming rescales the velocity profile to fit the coordinate route. We tested whether supplying its length and turns before denoising helps the velocity model anticipate bends and generate a profile suited to that distance. We added the log length and total absolute heading change in each of 16 equal-distance sections of a generated route. For each of the 16 sections we summed four unsigned heading changes. We standardized all features on training routes. A linear projection mapped the 17 features into the velocity model's conditioning embedding. Each training route was sampled from the frozen coordinate model for the same request as its observed velocity target. Both seeds used the same 9,760-update budget as the plain velocity models. The validation comparison fixed the generated route, request and noise. Label switches also used the same route.
 \begin{center}\small
 \begin{tabular}{lrrrr}\toprule
-& \multicolumn{2}{c}{Seed 42} & \multicolumn{2}{c}{Seed 43}\\
-Measure & Plain & Geometry & Plain & Geometry\\\midrule
+Measure & \shortstack{Seed 42\\Plain} & \shortstack{Seed 42\\Geometry} & \shortstack{Seed 43\\Plain} & \shortstack{Seed 43\\Geometry}\\\midrule
 Speed W1 (m/s) $\downarrow$ & 0.7929 & 0.7924 & 0.6265 & 0.6292\\
 Acceleration W1 (m/s$^2$) $\downarrow$ & 0.0433 & 0.0450 & 0.0428 & 0.0417\\
 Requested destination hit (\%) $\uparrow$ & 71.7 & 71.7 & 70.5 & 70.5\\
@@ -181,8 +180,7 @@ Figure~\ref{fig:f5} compares final speed curves on identical route geometry. Wit
 We fixed the coordinate-route generator, plain velocity model and retiming rule before evaluating the two-stage pipeline on 5,000 held-out trips from 40 unseen SUMO episodes (1,000 trips per class). Both methods used the same requests and noise. Each combined draw reused its coordinate baseline's polyline. \record{locked-test/PROTOCOL.md}{Protocol and checkpoint hashes}
 \begin{center}\small
 \begin{tabular}{lrrrr}\toprule
-& \multicolumn{2}{c}{Seed 42} & \multicolumn{2}{c}{Seed 43}\\
-& Coordinates & Combined & Coordinates & Combined\\\midrule
+Measure & \shortstack{Seed 42\\Coordinates} & \shortstack{Seed 42\\Combined} & \shortstack{Seed 43\\Coordinates} & \shortstack{Seed 43\\Combined}\\\midrule
 Speed W1 (m/s) & 1.2041 & 0.7753 & 1.0859 & 0.6349\\
 Acceleration W1 (m/s$^2$) & 0.1783 & 0.0436 & 0.1888 & 0.0435\\
 Destination cell hit (\%) & 72.28 & 72.28 & 71.74 & 71.74\\
@@ -224,7 +222,7 @@ Arc-length interpolation fixes the endpoints and order of travel along the polyl
 \section*{Conclusions}
 The Porto reproduction established a coordinate baseline for conditional trajectory generation. On the five-class MoST test set, using a second diffusion model to assign timing to that baseline's route improved speed and acceleration distributions at both training seeds. It preserved the endpoints of every sampled path, while length and density JS increased. At fixed route, request and noise, switching the velocity model from bicycle to bus recovered about 61\% of the low-speed time difference observed in matched simulated trips.
 
-These findings concern trips on one simulated network with supplied duration and mean speed. A destination hit records arrival in a cell about 624 by 397 m. The next evaluation should compare the sampled polyline length with the requested distance, then measure how much that same polyline's recorded length changes when sampled at 200 timed positions. This would separate errors in route generation from the effect of retiming at bends. Road matching would provide a separate measure of connected travel.
+These findings concern trips on one simulated network with supplied duration and mean speed. A destination hit records arrival in a cell about 624 by 397 m. The next evaluation should separate route-length error from chord-sampling effects at bends by comparing the requested distance, the generated polyline length and its length at 200 timed positions, and should test connectivity by matching the same segments to roads.
 \newpage
 \section*{Frozen test trajectories}
 \begin{center}\begin{minipage}{\linewidth}\centering
@@ -261,7 +259,7 @@ Parentheses around an index denote sorted values within a trip. For each consecu
 
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
-Validation buses, seed 42 / 43 & Baseline & Time-aligned & Distribution\\\midrule
+Validation buses (seeds \seedpair{42}{43}) & Baseline & Time-aligned & Distribution\\\midrule
 Speed W1 (m/s) & \seedpair{0.7527}{0.7923} & \seedpair{0.7338}{0.7793} & \seedpair{0.7209}{0.7654}\\
 Low-speed time error (pp) & \seedpair{-13.26}{-13.62} & \seedpair{-12.39}{-12.78} & \seedpair{-12.09}{-12.68}\\
 Entry error per 10 min & \seedpair{+0.17}{+0.14} & \seedpair{+0.41}{+0.29} & \seedpair{+0.44}{+0.31}\\
