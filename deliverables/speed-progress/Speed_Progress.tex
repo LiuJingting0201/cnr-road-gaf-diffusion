@@ -7,15 +7,52 @@
 \newcommand{\record}[2]{\href{https://github.com/LiuJingting0201/cnr-road-gaf-diffusion/blob/main/docs/results/#1}{#2}}
 \begin{document}
 
-{\small MASTER'S THESIS PROGRESS REPORT \hfill 20 November 2026}
+{\small MASTER'S THESIS PROGRESS REPORT \hfill 30 November 2026}
 
 {\LARGE\bfseries Incorporating Speed and Vehicle Class\\into Trajectory Diffusion\par}
 Jingting Liu
 
 Following the Porto reproduction of DiffTraj, we tested whether speed and vehicle class improve trajectory generation. The final model uses coordinate diffusion for the route and velocity diffusion for its timing. On 5,000 frozen SUMO test trips, it reduced speed-distribution error by 35.6\% and 41.5\% across two seeds and preserved every coordinate-model endpoint. \href{https://github.com/LiuJingting0201/cnr-road-gaf-diffusion/tree/main/deliverables/porto-120-report}{Porto reproduction}
 
+
+\section*{Data and task}
+The MoST SUMO dataset contains five vehicle classes: bicycle, bus, motorcycle, passenger car and taxi. Buses follow predefined routes with stops. For the other classes, origins and destinations are sampled from roads that permit the vehicle type. We retain completed journeys with at least 120 consecutive one-second observations and interpolate each trip to 200 positions over its observed duration $T$. There are 40,000 training trips and 1,000 trips in each evaluation split per class. Simulation episodes are disjoint across splits. Development comparisons use the same 600 validation requests per class. The final comparison uses all 5,000 test trips.
+
+A request supplies a five-minute departure bin, trip distance, duration, the number of original observations, mean displacement per observation interval, mean speed, and the origin and destination cells of a $16\times16$ grid. The five-class models also receive the vehicle label. The reported task conditions on these supplied summaries and samples a complete trip. In the benchmark, the summaries come from the observed request. Coordinates and continuous attributes use training-set normalization.
+
+\section*{Network}
+We use the released DiffTraj temporal U-Net. Its input and output each have two channels and 200 sequence positions. A 1D convolution maps the input to 128 channels. Four encoder levels use widths $(128,256,256,256)$ and two residual blocks per level. Strided convolutions reduce the sequence length from 200 to 100, 50 and 25. The bottleneck applies self-attention between two residual blocks. The decoder doubles the resolution with nearest-neighbour upsampling and convolution, concatenates encoder features through skip connections, and applies three residual blocks per level. Each block uses group normalization, SiLU, two 1D convolutions and dropout of 0.1. A final convolution predicts noise in the two channels.
+
+A sinusoidal embedding of diffusion step $t$ passes through two linear layers to produce a 512-dimensional vector. For the trip condition, the model sums a linear projection of the five continuous attributes and an MLP over the embeddings of the departure bin and the two grid cells. We add a learned 512-dimensional vehicle embedding. The resulting condition is added to the step embedding and projected into each residual block. The shared U-Net runs with the actual condition and with a learned placeholder obtained from a zero-valued request. Its final prediction, used in training and sampling, is
+\[
+\hat\epsilon=\epsilon_{\mathrm{cond}}+3(\epsilon_{\mathrm{cond}}-\epsilon_{\mathrm{placeholder}}).
+\]
+\href{https://github.com/Yasoz/DiffTraj/tree/27d25a9eb4cb94bcbe76068d5c8825f713a7ac2c}{DiffTraj implementation} $\cdot$ \href{https://github.com/LiuJingting0201/cnr-road-gaf-diffusion/blob/main/experiments/difftraj/five_class_train.py}{Vehicle conditioning and training code}
+
+\newpage
+\section*{Training objectives}
+Let $x_0$ be the normalized coordinate or velocity sequence. At a sampled diffusion level $t$ we sample standard Gaussian noise $\epsilon$ and construct
+\[
+x_t=\sqrt{\bar\alpha_t}\,x_0+\sqrt{1-\bar\alpha_t}\,\epsilon,\qquad
+\bar\alpha_t=\prod_{k=0}^{t}(1-\beta_k).
+\]
+The schedule has 500 levels with $\beta_k$ increasing linearly from $10^{-4}$ to $0.05$. The network predicts the injected noise. Auxiliary losses use the implied clean estimate $\hat x_0=(x_t-\sqrt{1-\bar\alpha_t}\,\hat\epsilon)/\sqrt{\bar\alpha_t}$, decoded to physical units. Let $\rho(r)$ be Smooth L1, equal to $r^2/2$ for $|r|<1$ and $|r|-1/2$ otherwise. We compared three objectives.
+
+\begin{enumerate}\setlength{\itemsep}{4pt}
+\item \textbf{Noise prediction.} $\mathcal L_{\mathrm{noise}}=\operatorname{mean}[(\hat\epsilon-\epsilon)^2]$. This is the common objective for the coordinate and velocity representations, including the route-conditioned velocity experiment.
+\item \textbf{Noise prediction plus segment-speed supervision.} From the decoded coordinate estimate, compute $\hat u_i=\|\hat p_i-\hat p_{i-1}\|/(T/199)$. The target $u_i^*$ is the duration-weighted average of native SUMO speed over that interval. Add $0.05\operatorname{mean}[\bar\alpha_t\,\rho(\log(1+\hat u_i)-\log(1+u_i^*))]$ to $\mathcal L_{\mathrm{noise}}$. This tests whether a direct speed target improves motion recovered from sampled coordinates.
+\item \textbf{Noise prediction plus integrated endpoint supervision.} Decode the velocity model's clean estimate into a starting position and velocities, integrate to get $\hat p_{199}$, and compare with the training endpoint $p^*_{199}$. For each axis $d$, divide the error by the grid-cell width $w_d$. Add $0.1\operatorname{mean}_{d,\mathrm{batch}}[\bar\alpha_t\,\rho((\hat p_{199,d}-p^*_{199,d})/w_d)]$ to $\mathcal L_{\mathrm{noise}}$. This tests whether training can reduce drift accumulated across the sequence.
+\end{enumerate}
+The $\bar\alpha_t$ factors reduce the weight of auxiliary targets at high noise. At generation we start from Gaussian noise and run 100 deterministic DDIM steps. Speed-quantile guidance modifies these sampling steps. Arc-length retiming combines the two sampled outputs after denoising.
+
+\section*{Evaluation measures}
+We compute segment speed from position differences divided by $T/199$, and signed tangential acceleration from successive speeds divided by the same interval. W1 is the first Wasserstein distance between observed and generated distributions. We pool intervals within each vehicle class, compute W1 per class and average the five scores equally. Low-speed time is the share of the trip below 1 m/s. An entry begins after a faster interval and lasts at least two intervals. Entry counts are scaled to ten minutes.
+
+For spatial metrics, we interpolate generated outputs to the observed one-second clock. Jensen--Shannon divergence (JS) compares the grid-cell point histogram, the joint origin--destination histogram, and the trip-length histogram using training-set bin edges. Trip length is the sum of consecutive point-to-point distances. Hotspot F1 is the overlap fraction among the 20 most occupied cells. Destination hit is the fraction of individual trips ending in the requested cell. Lower W1 and JS and higher F1 and hit rates indicate better agreement.
+
+\newpage
 \section*{1. Speed supervision and sampling guidance}
-DiffTraj (Zhu et al., 2023) denoises 200 positions conditioned on trip attributes, including average speed. We tested a segment-speed training loss and sampling guidance based on five speed quantiles from 32 same-class trips with similar duration and mean speed. The training loss raised average error. Guidance improved speed W1 in all five classes at both seeds.
+To test the auxiliary speed loss, we trained paired coordinate models with and without it, using the same 200,000 trips, labels, seeds and 9,800 AdamW updates (50 epochs, batch size 1,024). To test sampling guidance, we reused the baseline weights and compared standard DDIM with guided DDIM at the same request and initial noise. The guided sampler retrieved 32 same-class training trips by duration and mean speed, took the median of their 10th, 25th, 50th, 75th and 90th speed percentiles, and used a Smooth L1 gradient to move the denoised coordinates toward those targets at each step. Each generated percentile is represented by an 11-value band of sorted log-speeds. The correction acts on interior points and is scaled to at most $2\bar\alpha_t$ metres per point per step in the clean estimate. Both comparisons measure speed W1 on 3,000 validation requests.
 \begin{center}\small
 \begin{tabular}{lrr}\toprule
 Five-class mean speed W1 (m/s), lower is better & Seed 42 & Seed 43\\\midrule
@@ -24,16 +61,15 @@ With segment-speed training loss & .958 & .890\\
 With speed-quantile sampling guidance & .871 & .836\\\bottomrule
 \end{tabular}\end{center}
 
-W1 is the first Wasserstein distance between generated and observed distributions. In a bus diagnostic, shuffling speeds left W1 unchanged but shortened the median low-speed spell from 29.0 to 13.1 s. We then trained diffusion directly on velocity sequences. \record{general-speed-class/REPORT.md}{Supervision and guidance} $\cdot$ \record{terminal-bus/REPORT.md}{Bus diagnostic}
+The auxiliary loss raised average speed error. Sampling guidance lowered it in all five classes at both seeds. In a diagnostic on observed bus trips, shuffling speeds preserved the speed distribution and shortened the median low-speed spell from 29.0 to 13.1 s. We then tested whether generating the velocity sequence could capture the timing of slow segments. \record{general-speed-class/REPORT.md}{Supervision and guidance} $\cdot$ \record{terminal-bus/REPORT.md}{Bus diagnostic}
 
 \section*{2. Velocity diffusion}
-The SUMO MoST data contain 40,000 training trips per class (bus, bicycle, motorcycle, passenger car and taxi). Complete trips with at least 120 consecutive one-second observations were interpolated to 200 positions. Validation used separate simulation episodes.
+To isolate the effect of representation, we trained a new matched pair of coordinate and velocity models for each of seeds 42 and 43. Both used noise prediction, 10 epochs, batch size 205 and 9,760 AdamW updates, with gradient clipping at 1 and cosine decay from $2\times10^{-4}$ to $2\times10^{-5}$. We sampled the final checkpoints on the same requests and noise. The separate coordinate baseline for this comparison reflects its different training budget.
 
-Both models used the same U-Net, Gaussian noise prediction, vehicle embedding and trip attributes (departure time, length, duration, point count, mean displacement, average speed and origin/destination cells). Each seed used 10 epochs, batch size 205, 9,760 AdamW updates, gradient clipping at 1, cosine learning-rate decay from $2\times10^{-4}$ to $2\times10^{-5}$ and 100 DDIM sampling steps. \record{velocity-class-control/PROTOCOL.md}{Training protocol}
-
-The velocity model generates a start offset and 199 two-dimensional vectors. For trip duration $T$, set $\Delta t=T/199$ and $v_i=(p_i-p_{i-1})/\Delta t$. The resulting positions are $\hat p_j=\hat p_0+\Delta t\sum_{i=1}^j\hat v_i$. Errors in the summed vectors move the endpoint.
+The coordinate model generates 200 two-dimensional positions. The velocity model generates an offset from the requested start cell centre followed by 199 two-dimensional velocity vectors. Its training targets use $v_i=(p_i-p_{i-1})/\Delta t$ with $\Delta t=T/199$. At generation, add the offset to the cell centre to obtain $\hat p_0$ and integrate via $\hat p_j=\hat p_0+\Delta t\sum_{i=1}^{j}\hat v_i$. This comparison measures both motion fidelity and where each generated trip ends. \record{velocity-class-control/PROTOCOL.md}{Training protocol}
 
 \newpage
+\noindent\textbf{Coordinate and velocity results.}
 \begin{center}\small
 \begin{tabular}{lrr}\toprule
 Five-class validation mean & Coordinates (42 / 43) & Velocities (42 / 43)\\\midrule
@@ -46,10 +82,10 @@ Hotspot F1 $\uparrow$ & .950 / .930 & .800 / .820\\
 Destination cell hit $\uparrow$ & 71.7 / 70.5\% & 38.2 / 37.7\%\\\bottomrule
 \end{tabular}\end{center}
 
-Validation used 600 requests per class. Speed and acceleration come from consecutive output positions. JS is Jensen--Shannon divergence. Hotspot F1 measures overlap among the 20 busiest cells. Destination hit measures arrival in the requested cell. \record{velocity-class-control/STATS.md}{Per-class scores}
+Generating velocities improved speed and acceleration W1 at both seeds. Destination hits fell by about 33 points. Summed velocity errors move the endpoint even when individual speeds resemble the observed distribution. \record{velocity-class-control/STATS.md}{Per-class scores}
 
 \section*{3. Vehicle-label effects}
-We held each request and its noise fixed and switched the speed or coordinate model's vehicle label. The reference comprised 53 observed bus--bicycle pairs with requested average speeds within 0.50 m/s. A low-speed entry requires at least two consecutive intervals below 1 m/s after a faster interval.
+We held each request and its noise fixed and switched the speed or coordinate model's vehicle label. We matched observed bus and bicycle trips one-to-one by request. The initial assignment requires departure within three hours on a circular clock, origin and destination within two cells per axis, and a difference of at most 0.75 training standard deviations for each continuous attribute. We then retain pairs with requested mean speeds within 0.50 m/s. This yielded 53 observed pairs. For each member, we generated both labels and averaged the bus-minus-bicycle changes across the two requests. The observed column compares the two matched trips.
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
 Bus minus bicycle & SUMO & Coordinates (42 / 43) & Velocities (42 / 43)\\\midrule
@@ -65,13 +101,13 @@ Velocity diffusion recovered about two-thirds of the observed low-speed gap. In 
 
 \newpage
 \section*{4. Combining route and motion}
-Adding a smooth L1 penalty on the integrated endpoint improved destination hits. We used weight 0.1, scaled by remaining diffusion signal power, and expressed endpoint error in grid-cell widths. Median endpoint error fell from 342 to 291 m and from 350 to 282 m. \record{velocity-endpoint/RESULTS.md}{Endpoint loss and maps}
+We first retrained the velocity model with the endpoint loss at both seeds, keeping its training data, budget and validation requests fixed. Median endpoint error fell from 342 to 291 m and from 350 to 282 m. Destination hits improved at both seeds. Speed W1 moved in opposite directions across seeds. \record{velocity-endpoint/RESULTS.md}{Endpoint loss and maps}
 
 For the combined model, coordinate diffusion supplies a polyline of length $L$ and velocity diffusion supplies speeds $u_i$. At output step $j$, we interpolate the polyline at distance
 \[
 s_j=L\frac{\sum_{i=1}^j u_i\Delta t}{\sum_{i=1}^{199}u_i\Delta t}.
 \]
-The final distance is $L$, so retiming preserves the sampled endpoint. A 9 km route paired with a speed profile that integrates to 10 km scales along-route speeds by 0.9. \record{velocity-retiming/README.md}{Retiming results}
+The final distance is $L$, so retiming preserves the sampled endpoint. A 9 km route paired with a speed profile that integrates to 10 km scales along-route speeds by 0.9. We reused the original checkpoints and compared the resulting positions with both standalone models on the same validation requests. The combination preserved coordinate endpoints and improved speed W1 relative to coordinate diffusion. \record{velocity-retiming/README.md}{Retiming results}
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
 Generator & Destination hit (\%) & Speed W1 (m/s) & Accel.\ W1 (m/s$^2$)\\\midrule
@@ -82,7 +118,7 @@ Coordinate route with velocity profile & 71.7 / 70.5 & .793 / .627 & .043 / .043
 \end{tabular}\end{center}
 
 \section*{5. Route geometry as a speed condition}
-We added the log length and total absolute heading change in each of 16 equal-distance sections of a generated route. A linear projection mapped the 17 features into the velocity model's conditioning embedding. The comparison fixed the route, request and noise. Label switches also used the same route.
+We added the log length and total absolute heading change in each of 16 equal-distance sections of a generated route. A linear projection mapped the 17 features into the velocity model's conditioning embedding. Each training route was sampled from the frozen coordinate model for the same request as its observed velocity target. Both seeds used the same 9,760-update budget as the plain velocity models. The validation comparison fixed the generated route, request and noise. Label switches also used the same route.
 \begin{center}\small
 \begin{tabular}{lrr}\toprule
 Original $\rightarrow$ route-conditioned speed model & Seed 42 & Seed 43\\\midrule
@@ -109,9 +145,9 @@ OD JS & 0.2099 & 0.2099 & 0.2212 & 0.2212\\
 Length JS & 0.0256 & 0.0382 & 0.0233 & 0.0322\\
 Hotspot F1 & 0.960 & 0.960 & 0.930 & 0.930\\
 \bottomrule\end{tabular}\end{center}
-Speed W1 fell for every class at both seeds, with the largest absolute drop for buses. Every start and end coordinate exactly matched the coordinate baseline. Length JS increased because different sampling positions can change the sum of straight-line distances between output points.
+Speed W1 fell for every class at both seeds, with the largest absolute drop for buses. Every start and end coordinate exactly matched the coordinate baseline. Length JS increased. Sampling the same polyline at different times can change the measured length because the metric sums straight-line distances between output points.
 
-For 117 observed bus--bicycle pairs with requested average speeds within 0.50 m/s, we generated both labels per request while fixing its route and noise. The combination recovered about 61\% of the observed low-speed differences, close to validation. \record{locked-test/RESULTS.md}{Per-class test results}
+For the 117 observed bus--bicycle pairs selected by the same matching rule, we generated both labels per request while fixing its route and noise. The combination recovered about 61\% of the observed low-speed differences, close to validation. This establishes control over stop--go behaviour on new simulation episodes of the same network. The destination results measure arrival at a requested grid cell. Road connectivity and transfer to other networks remain open evaluation questions. \record{locked-test/RESULTS.md}{Per-class test results}
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
 Bus minus bicycle & SUMO & Combined 42 & Combined 43\\\midrule
