@@ -3,6 +3,9 @@
 \usepackage[T1]{fontenc}
 \usepackage{booktabs,graphicx,amsmath,amssymb,hyperref}
 \hypersetup{colorlinks=true,urlcolor=blue}
+\input{glyphtounicode}
+\pdfgentounicode=1
+\newcommand{\seedpair}[2]{\mbox{\(#1\)\,\textnormal{/}\,\(#2\)}}
 \makeatletter
 \newcommand{\captionof}[2]{\def\@captype{#1}\caption{#2}}
 \makeatother
@@ -69,12 +72,12 @@ Let $X\in\mathbb R^{2\times200}$ denote a clean, normalized example. For each ex
  z_t=\underbrace{\sqrt{\bar\alpha_t}\,X}_{\text{clean signal}}
      +\underbrace{\sqrt{1-\bar\alpha_t}\,E}_{\text{injected noise}} .
 \end{align*}
-Here $\beta_k$ is the variance increment, $\bar\alpha_t$ the retained signal power, and $E$ the noise target (often written $\epsilon$). Token $j$ indexes trip time; noise level zero already contains the first variance increment.
+Here $\beta_k$ is the variance increment, $\bar\alpha_t$ the retained signal power, and $E$ the sampled Gaussian noise target, denoted by the Greek letter epsilon ($\varepsilon$). Token $j$ indexes trip time; noise level zero already contains the first variance increment.
 The schedule has 500 levels with $\beta_k$ increasing linearly from $10^{-4}$ to $0.05$. The network predicts the injected noise. Auxiliary losses use the implied clean estimate $\hat X=(z_t-\sqrt{1-\bar\alpha_t}\,e_\theta)/\sqrt{\bar\alpha_t}$, decoded to physical units. Let $\rho(r)$ be Smooth L1, equal to $r^2/2$ for $|r|<1$ and $|r|-1/2$ otherwise. The five-class experiments used the following three objectives. The appendix gives the two objectives tested in the bus-only pilot.
 
 \begin{enumerate}\setlength{\itemsep}{4pt}
 \item \textbf{Noise prediction.} $\mathcal L_{\mathrm{noise}}=\operatorname{mean}[(e_\theta-E)^2]$. This is the common objective for the coordinate and velocity representations, including the route-conditioned velocity experiment.
-\item \textbf{Noise prediction plus segment-speed supervision.} From the decoded coordinate estimate, compute $\hat u_i=\|\hat p_i-\hat p_{i-1}\|/(T/199)$. The target $u_i^*$ is the duration-weighted average of native SUMO speed over that interval. Add $0.05\operatorname{mean}[\bar\alpha_t\,\rho(\log(1+\hat u_i)-\log(1+u_i^*))]$ to $\mathcal L_{\mathrm{noise}}$. Neighbouring position errors can produce unrealistic speeds even when each coordinate is close to its target. This term supervises those local differences. The logarithm compresses high speeds and Smooth L1 bounds the slope at large residuals. The fixed coefficient 0.05 scales the auxiliary contribution to the shared denoising objective.
+\item \textbf{Noise prediction plus segment-speed supervision.} From the decoded coordinate estimate, compute $\hat u_i=\|\hat p_i-\hat p_{i-1}\|/(T/199)$. The target $u_i^*$ is the duration-weighted average of native SUMO speed over that interval. Add $\lambda_v\,\operatorname{mean}[\bar\alpha_t\,\rho(\log(1+\hat u_i)-\log(1+u_i^*))]$ to $\mathcal L_{\mathrm{noise}}$. Neighbouring position errors can produce unrealistic speeds even when each coordinate is close to its target. This term supervises those local differences. The logarithm compresses high speeds and Smooth L1 bounds the slope at large residuals. The fixed weight in this loss is $\lambda_v=0.05$.
 \item \textbf{Noise prediction plus integrated endpoint supervision.} Decode the velocity model's clean estimate into a starting position and velocities, integrate to get $\hat p_{199}$, and compare with the training endpoint $p^*_{199}$. For each axis $d$, divide the error by the grid-cell width $w_d$. Add $0.1\operatorname{mean}_{d,\mathrm{batch}}[\bar\alpha_t\,\rho((\hat p_{199,d}-p^*_{199,d})/w_d)]$ to $\mathcal L_{\mathrm{noise}}$. The target couples all velocity intervals through their summed displacement. Dividing each axis by its cell width expresses drift in units of the requested arrival area and accounts for the rectangular cells. The coefficient 0.1 was held fixed across seeds. These comparisons test the two specified weights and do not select optimal coefficients.
 \end{enumerate}
 The $\bar\alpha_t$ factors reduce the weight of auxiliary targets at high noise. At generation we start from Gaussian noise and run 100 deterministic denoising diffusion implicit model (DDIM) steps. Speed-quantile guidance modifies these sampling steps. Arc-length retiming combines the two sampled outputs after denoising.
@@ -112,13 +115,13 @@ The coordinate model generates 200 two-dimensional positions. The velocity model
 \begin{center}\small
 \begin{tabular}{lrr}\toprule
 Five-class validation mean & Coordinates (42 / 43) & Velocities (42 / 43)\\\midrule
-Speed W1 (m/s) $\downarrow$ & 1.213 / 1.080 & 0.212 / 0.179\\
-Acceleration W1 (m/s$^2$) $\downarrow$ & 0.181 / 0.190 & 0.027 / 0.032\\
-Point density JS $\downarrow$ & 0.0077 / 0.0078 & 0.0371 / 0.0408\\
-Origin--destination JS $\downarrow$ & 0.2357 / 0.2448 & 0.3398 / 0.3470\\
-Trip length JS $\downarrow$ & 0.0310 / 0.0253 & 0.0213 / 0.0112\\
-Hotspot F1 $\uparrow$ & 0.950 / 0.930 & 0.800 / 0.820\\
-Destination cell hit (\%) $\uparrow$ & 71.7 / 70.5 & 38.2 / 37.7\\\bottomrule
+Speed W1 (m/s) $\downarrow$ & \seedpair{1.213}{1.080} & \seedpair{0.212}{0.179}\\
+Acceleration W1 (m/s$^2$) $\downarrow$ & \seedpair{0.181}{0.190} & \seedpair{0.027}{0.032}\\
+Point density JS $\downarrow$ & \seedpair{0.0077}{0.0078} & \seedpair{0.0371}{0.0408}\\
+Origin--destination JS $\downarrow$ & \seedpair{0.2357}{0.2448} & \seedpair{0.3398}{0.3470}\\
+Trip length JS $\downarrow$ & \seedpair{0.0310}{0.0253} & \seedpair{0.0213}{0.0112}\\
+Hotspot F1 $\uparrow$ & \seedpair{0.950}{0.930} & \seedpair{0.800}{0.820}\\
+Destination cell hit (\%) $\uparrow$ & \seedpair{71.7}{70.5} & \seedpair{38.2}{37.7}\\\bottomrule
 \end{tabular}\end{center}
 
 Figure~\ref{fig:f1} separates the motion and arrival measures by class. For taxis, for example, seed-42 speed W1 fell from 1.426 to 0.308 m/s, while the destination hit rate fell from 62.8 to 33.3 percent. Two trips per class illustrate the same comparison for bicycles (Fig.~\ref{fig:bicycle}), buses (Fig.~\ref{fig:bus}), motorcycles (Fig.~\ref{fig:motorcycle}), cars (Fig.~\ref{fig:passenger}) and taxis (Fig.~\ref{fig:taxi}). Within each panel, compare the colour along the path for speed fidelity and the final cross for drift. Generating velocities improved speed and acceleration W1 at both seeds. Destination hits fell by about 33 points. Summed velocity errors move the endpoint even when individual speeds resemble the observed distribution. \record{velocity-class-control/STATS.md}{Per-class scores}
@@ -128,10 +131,10 @@ We held each request and its noise fixed and switched the speed or coordinate mo
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
 Bus minus bicycle & SUMO & Coordinates (42 / 43) & Velocities (42 / 43)\\\midrule
-Time below 1 m/s (percentage points) & +39.62 & +2.54 / +2.90 & +26.08 / +25.09\\
-Low-speed entries per 10 min & +7.87 & +0.54 / +0.74 & +5.40 / +5.13\\
-90th-percentile speed (m/s) & +7.38 & +1.00 / +0.89 & +5.35 / +5.14\\
-Mean absolute acceleration (m/s$^2$) & +0.363 & +0.074 / +0.050 & +0.268 / +0.254\\\bottomrule
+Time below 1 m/s (percentage points) & +39.62 & \seedpair{+2.54}{+2.90} & \seedpair{+26.08}{+25.09}\\
+Low-speed entries per 10 min & +7.87 & \seedpair{+0.54}{+0.74} & \seedpair{+5.40}{+5.13}\\
+90th-percentile speed (m/s) & +7.38 & \seedpair{+1.00}{+0.89} & \seedpair{+5.35}{+5.14}\\
+Mean absolute acceleration (m/s$^2$) & +0.363 & \seedpair{+0.074}{+0.050} & \seedpair{+0.268}{+0.254}\\\bottomrule
 \end{tabular}\end{center}
 Figure~\ref{fig:f4} illustrates the fixed-request intervention. Across pairs, the fraction of the observed low-speed time gap recovered was $26.083/39.623=65.8\%$ and $25.092/39.623=63.3\%$ for velocity diffusion. For the 253 matched passenger-car/motorcycle pairs, the contrast is passenger car minus motorcycle. SUMO mean absolute acceleration changed by $-0.092854$ m/s$^2$; velocity diffusion gave $-0.069503$ and $-0.073980$ m/s$^2$. Dividing each signed change by $-0.092854$ gives 74.9\% and 79.7\%. The corresponding coordinate-model changes were positive ($+0.0102$ and $+0.0171$ m/s$^2$). The two-thirds estimate concerns bus--bicycle low-speed time. \record{velocity-class-control/BALANCE.md}{Matching and uncertainty}
 
@@ -150,11 +153,11 @@ s_j=L\frac{\sum_{i=1}^j u_i\Delta t}{\sum_{i=1}^{199}u_i\Delta t}.
 Writing $r(s)$ for the piecewise-linear path at arc length $s$, the output is $r(s_j)$. The final distance is $L$, so retiming preserves the sampled endpoint. For $S=\sum_i u_i\Delta t>0$, the along-route speed is scaled by $L/S$. The implementation interpolates each axis by arc length, skips repeated distances, and copies the first and last coordinates exactly. We reused the original checkpoints and compared the resulting positions with both standalone models on the same validation requests. The combination preserved coordinate endpoints and improved speed W1 relative to coordinate diffusion. \record{velocity-retiming/README.md}{Retiming results}
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
-Generator & Destination hit (\%) & Speed W1 (m/s) & Accel.\ W1 (m/s$^2$)\\\midrule
-Coordinates & 71.7 / 70.5 & 1.213 / 1.080 & 0.181 / 0.190\\
-Integrated velocities & 38.2 / 37.7 & 0.212 / 0.179 & 0.027 / 0.032\\
-Velocities with endpoint loss & 47.6 / 48.6 & 0.177 / 0.221 & 0.029 / 0.037\\
-Coordinate route with velocity profile & 71.7 / 70.5 & 0.793 / 0.627 & 0.043 / 0.043\\\bottomrule
+Generator (seeds 42 / 43) & Destination hit (\%) & Speed W1 (m/s) & Accel.\ W1 (m/s$^2$)\\\midrule
+Coordinates & \seedpair{71.7}{70.5} & \seedpair{1.213}{1.080} & \seedpair{0.181}{0.190}\\
+Integrated velocities & \seedpair{38.2}{37.7} & \seedpair{0.212}{0.179} & \seedpair{0.027}{0.032}\\
+Velocities with endpoint loss & \seedpair{47.6}{48.6} & \seedpair{0.177}{0.221} & \seedpair{0.029}{0.037}\\
+Coordinate route with velocity profile & \seedpair{71.7}{70.5} & \seedpair{0.793}{0.627} & \seedpair{0.043}{0.043}\\\bottomrule
 \end{tabular}\end{center}
 
 \section*{5. Route geometry as a speed condition}
@@ -198,7 +201,7 @@ Low-speed entries per 10 min & +7.99 & +4.92 & +4.82\\
 \bottomrule\end{tabular}\end{center}
 \begin{center}\begin{minipage}{\linewidth}\centering
 \includegraphics[width=0.88\linewidth,height=0.22\textheight,keepaspectratio]{../../docs/results/locked-test/swap-42.png}
-\captionof{figure}{Test speed profiles for the same route under bicycle and bus labels. \record{locked-test/swap-43.png}{Seed 43}}\label{fig:f2}\end{minipage}\end{center}
+\captionof{figure}{Test speed profiles for the same route under bicycle and bus labels at seed 42.}\label{fig:f2}\end{minipage}\end{center}
 
 {\small Zhu et al. (2023). \href{https://proceedings.neurips.cc/paper_files/paper/2023/hash/cd9b4a28fb9eebe0430c3312a4898a41-Abstract.html}{DiffTraj: Generating GPS Trajectory with Diffusion Probabilistic Model}. NeurIPS.}
 
@@ -226,19 +229,19 @@ Arc-length interpolation fixes the endpoints and order of travel along the polyl
 \section*{Frozen test trajectories}
 \begin{center}\begin{minipage}{\linewidth}\centering
 \includegraphics[width=\linewidth,height=0.81\textheight,keepaspectratio]{../../docs/results/locked-test/map-42.png}
-\captionof{figure}{First test request per class at seed 42. Columns show SUMO, coordinate diffusion, the combined model and speed over time. Map colours show speed. \record{locked-test/map-43.png}{Seed 43}}\label{fig:f3}\end{minipage}\end{center}
+\captionof{figure}{First test request per class at seed 42. Columns show SUMO, coordinate diffusion, the combined model and speed over time. Map colours show speed.}\label{fig:f3}\end{minipage}\end{center}
 
 \newpage
 \section*{Validation trajectories}
 \begin{center}\begin{minipage}{\linewidth}\centering
 \includegraphics[width=\linewidth,height=0.51\textheight,keepaspectratio]{trips-42.png}
-\captionof{figure}{Changing the vehicle label at fixed request and noise, seed 42. The left panels show velocity-model paths; the middle and right panels compare speed over elapsed time for velocity and coordinate diffusion. \record{velocity-class-control/trips-43.png}{Seed 43}}\label{fig:f4}\end{minipage}\end{center}
+\captionof{figure}{Changing the vehicle label at fixed request and noise, seed 42. The left panels show velocity-model paths; the middle and right panels compare speed over elapsed time for velocity and coordinate diffusion.}\label{fig:f4}\end{minipage}\end{center}
 \textbf{Selecting comparable trips.} One-to-one minimum-cost assignment uses the sum of absolute standardized attribute gaps, the cyclic departure-bin gap divided by 36, and the sum of cell-axis gaps divided by two. An eligible match requires departure within three hours on a circular clock, origin and destination within two cells per axis, and a difference of at most 0.75 training standard deviations for each continuous attribute. We then retain pairs with requested mean speeds within 0.50 m/s. The panels illustrate individual draws. The signed contrasts in Section 3 average the label changes at both requests in each matched pair.
 
 \newpage\section*{Validation trajectories with geometry conditioning}
 \begin{center}\begin{minipage}{\linewidth}\centering
 \includegraphics[width=\linewidth,height=0.76\textheight,keepaspectratio]{../../docs/results/route-conditioned-clock/map-43.png}
-\captionof{figure}{Seed 43. Both timing models use the same generated polyline. Map colours and the speed traces in the last column show which parts of that path are traversed slowly or quickly. \record{route-conditioned-clock/map-42.png}{Seed 42}}\label{fig:f5}\end{minipage}\end{center}
+\captionof{figure}{Seed 43. Both timing models use the same generated polyline. Map colours and the speed traces in the last column show which parts of that path are traversed slowly or quickly.}\label{fig:f5}\end{minipage}\end{center}
 
 \newpage
 \section*{Appendix. Speed losses on sampled bus trajectories}
@@ -259,10 +262,10 @@ Parentheses around an index denote sorted values within a trip. For each consecu
 \begin{center}\small
 \begin{tabular}{lrrr}\toprule
 Validation buses, seed 42 / 43 & Baseline & Time-aligned & Distribution\\\midrule
-Speed W1 (m/s) & 0.7527 / 0.7923 & 0.7338 / 0.7793 & 0.7209 / 0.7654\\
-Low-speed time error (pp) & $-13.26/-13.62$ & $-12.39/-12.78$ & $-12.09/-12.68$\\
-Entry error per 10 min & $+0.17/+0.14$ & $+0.41/+0.29$ & $+0.44/+0.31$\\
-Median slow spell (s) & 20.23 / 20.13 & 20.59 / 20.59 & 20.74 / 20.61\\\bottomrule
+Speed W1 (m/s) & \seedpair{0.7527}{0.7923} & \seedpair{0.7338}{0.7793} & \seedpair{0.7209}{0.7654}\\
+Low-speed time error (pp) & \seedpair{-13.26}{-13.62} & \seedpair{-12.39}{-12.78} & \seedpair{-12.09}{-12.68}\\
+Entry error per 10 min & \seedpair{+0.17}{+0.14} & \seedpair{+0.41}{+0.29} & \seedpair{+0.44}{+0.31}\\
+Median slow spell (s) & \seedpair{20.23}{20.13} & \seedpair{20.59}{20.59} & \seedpair{20.74}{20.61}\\\bottomrule
 \end{tabular}\end{center}
 Errors are generated minus observed. For example, the seed-43 baseline spent $20.37\%$ of its time below 1 m/s, compared with $33.99\%$ in SUMO, giving $-13.62$ pp after rounding. The distribution loss improved speed W1 and modestly lengthened spells, while increasing excess entries. The observed median spell was 29.01 s. This pilot motivated evaluating duration and frequency separately and was confined to buses. \record{terminal-bus/REPORT.md}{Bus experiment and metric audit}
 
